@@ -55,7 +55,15 @@ function normalizeState(raw: Record<string, unknown>): EngineState {
 
   return {
     loaded: slots.length > 0,
-    source: platform.source ? String(platform.source) : raw.localEdit ? 'pcport' : undefined,
+    source: raw.xboxCloudSession
+      ? 'xbox-cloud'
+      : platform.source
+        ? String(platform.source)
+        : raw.localEdit
+          ? 'pcport'
+          : raw.console
+            ? 'ps5'
+            : undefined,
     name:
       (platform.title ? String(platform.title) : '') ||
       (platform.fileName ? String(platform.fileName) : '') ||
@@ -63,7 +71,19 @@ function normalizeState(raw: Record<string, unknown>): EngineState {
       undefined,
     slots,
     job: raw.job as EngineState['job'],
-    platform
+    platform,
+    version: raw.version ? String(raw.version) : undefined,
+    selectionId: (raw.selectionId as string | number | null) ?? null,
+    localEdit: Boolean(raw.localEdit),
+    xboxCloudSession: raw.xboxCloudSession ? String(raw.xboxCloudSession) : null,
+    hasSession: Boolean(raw.hasSession),
+    readyToUpload: Boolean(raw.readyToUpload),
+    xboxCloud: raw.xboxCloud as EngineState['xboxCloud'],
+    garlic: raw.garlic as EngineState['garlic'],
+    console: (raw.console as EngineState['console']) || null,
+    users: Array.isArray(raw.users) ? (raw.users as EngineState['users']) : [],
+    user: (raw.user as EngineState['user']) || null,
+    ownPs5: (raw.ownPs5 as EngineState['ownPs5']) || null
   };
 }
 
@@ -168,5 +188,94 @@ export const saveEditorClient = {
       await new Promise((r) => setTimeout(r, 300));
     }
     throw new Error('Save engine job timed out');
+  },
+
+  cancelJob(): Promise<{ ok?: boolean }> {
+    return api('POST', '/api/cancel', {});
+  },
+
+  // --- Xbox Live Cloud Connected Storage (Xbox Series X|S) ---
+  xboxOpenApp(): Promise<{ opened?: boolean }> {
+    return api('POST', '/api/xbox-cloud/app', {});
+  },
+  xboxSignIn(): Promise<{ job?: unknown }> {
+    return api('POST', '/api/xbox-cloud/signin', {});
+  },
+  xboxConfirm(titleId?: string): Promise<{ job?: unknown }> {
+    return api('POST', '/api/xbox-cloud/confirm', { titleId: titleId || '' });
+  },
+  xboxDownload(): Promise<{ job?: unknown }> {
+    return api('POST', '/api/xbox-cloud/download', {});
+  },
+  xboxOpenEditor(fetchKeys = true): Promise<{ job?: unknown }> {
+    return api('POST', '/api/xbox-cloud/editor', { fetchKeys });
+  },
+  xboxUpload(): Promise<{ job?: unknown }> {
+    return api('POST', '/api/xbox-cloud/upload', { confirmed: true });
+  },
+  xboxRestore(): Promise<{ job?: unknown }> {
+    return api('POST', '/api/xbox-cloud/restore', { confirmed: true });
+  },
+  xboxBackup(): Promise<{ job?: unknown }> {
+    return api('POST', '/api/xbox-cloud/backup', {});
+  },
+  xboxOpenFolder(which: 'download' | 'backup'): Promise<{ opened?: boolean; path?: string }> {
+    return api('POST', '/api/xbox-cloud/folder', { which });
+  },
+  xboxLeave(): Promise<{ job?: unknown }> {
+    return api('POST', '/api/xbox-cloud/leave', {});
+  },
+
+  // --- PlayStation 5 (GarlicSaves + PS5 Data Transfer + Own Jailbroken PS5 Worker) ---
+  ps5SignIn(): Promise<EngineState['garlic']> {
+    return api('POST', '/api/signin', {});
+  },
+  ps5SignInCancel(): Promise<EngineState['garlic']> {
+    return api('POST', '/api/signin/cancel', {});
+  },
+  ps5SignOut(): Promise<EngineState['garlic']> {
+    return api('POST', '/api/signout', {});
+  },
+  ps5Discover(): Promise<{ consoles: Array<{ host: string; name?: string; id?: string; model?: string; paired?: boolean }> }> {
+    return api('POST', '/api/discover', {});
+  },
+  ps5ConnectHost(host: string): Promise<Record<string, unknown>> {
+    return api('POST', '/api/console', { host });
+  },
+  ps5ConnectLast(): Promise<{ found: boolean }> {
+    return api('POST', '/api/console/last', {});
+  },
+  ps5Pair(): Promise<{ job?: unknown }> {
+    return api('POST', '/api/pair', {});
+  },
+  ps5ForgetPairing(): Promise<Record<string, unknown>> {
+    return api('POST', '/api/pair/forget', {});
+  },
+  ps5Download(reuse = false): Promise<{ job?: unknown }> {
+    return api('POST', '/api/download', { reuse });
+  },
+  ps5RetryDecrypt(): Promise<{ job?: unknown }> {
+    return api('POST', '/api/retry-decrypt', {});
+  },
+  ps5ChooseAccount(owner: string, title?: string): Promise<{ ok?: boolean }> {
+    return api('POST', '/api/choose-account', { owner, ...(title ? { title } : {}) });
+  },
+  ps5KeyCheck(): Promise<{ ok?: boolean; ready?: boolean; error?: string; detail?: string }> {
+    return api('GET', '/api/key-check');
+  },
+  ps5Upload(opts: { to?: string; ipv4?: boolean; globalIpv6?: boolean; overwrite?: boolean } = {}): Promise<{ job?: unknown }> {
+    return api('POST', '/api/upload', opts);
+  },
+  ps5FirewallStatus(): Promise<{ ok?: boolean; needed?: boolean; profile?: string; rules?: unknown; error?: string }> {
+    return api('GET', '/api/firewall');
+  },
+  ps5FirewallAllow(): Promise<{ ok?: boolean; error?: string }> {
+    return api('POST', '/api/firewall/allow', {});
+  },
+  ps5WorkerTest(cfg: { host: string; keyPort?: number; cryptPort?: number }): Promise<Record<string, unknown>> {
+    return api('POST', '/api/worker/test', cfg);
+  },
+  ps5WorkerSave(cfg: { on: boolean; host?: string; keyPort?: number; cryptPort?: number; use?: string }): Promise<Record<string, unknown>> {
+    return api('POST', '/api/worker/settings', cfg);
   }
 };

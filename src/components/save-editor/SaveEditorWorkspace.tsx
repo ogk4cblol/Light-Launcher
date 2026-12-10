@@ -48,6 +48,7 @@ import { PillBadge, SaveEditorMark } from '../ui/StudioPrimitives';
 import { ArsenalPanel } from './panels/ArsenalPanel';
 import { BackupsToolsPanel } from './panels/BackupsToolsPanel';
 import { CompletionPanel } from './panels/CompletionPanel';
+import { ConsolePlatformTab, ConsoleTransferPanel } from './panels/ConsoleTransferPanel';
 import { FinancesPanel } from './panels/FinancesPanel';
 import { GaragePanel } from './panels/GaragePanel';
 import { OverviewPanel } from './panels/OverviewPanel';
@@ -97,6 +98,7 @@ const STUDIO_NAV: NavDef[] = [
   { id: 'completion', label: '100% Checklist', short: '100%', keywords: 'story missions collectibles progress checklist', icon: Target },
   { id: 'trophies', label: 'Trophies & Awards', short: 'Trophy', keywords: 'achievements platinum awards', icon: Trophy },
   { id: 'inspector', label: 'Raw Inspector', short: 'Raw', keywords: 'json hex binary sections advanced', icon: Code2 },
+  { id: 'console', label: 'Xbox & PS5 Sync', short: 'Console', keywords: 'xbox live cloud ps5 playstation garlicsaves sign in pair transfer upload send back', icon: Gamepad2, alwaysEnabled: true },
   { id: 'backups', label: 'Backups & Tools', short: 'Backups', keywords: 'restore snapshot crash logs troubleshooting xbox ps5 formats', icon: History, alwaysEnabled: true }
 ];
 
@@ -354,6 +356,7 @@ export const SaveEditorWorkspace: React.FC<SaveEditorWorkspaceProps> = ({ onNoti
   });
 
   const [navSearch, setNavSearch] = useState('');
+  const [consoleTab, setConsoleTab] = useState<ConsolePlatformTab>('xbox');
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
     try {
       return localStorage.getItem('se.navCollapsed') === '1';
@@ -1181,9 +1184,11 @@ export const SaveEditorWorkspace: React.FC<SaveEditorWorkspaceProps> = ({ onNoti
                 const PIcon = p.icon;
                 const activePlat = loadedContext?.platform;
                 const isActive =
-                  p.id === 'pc'
-                    ? !activePlat || activePlat === 'pcport' || activePlat === 'jsav'
-                    : activePlat === p.id;
+                  section === 'console'
+                    ? p.id === consoleTab
+                    : p.id === 'pc'
+                      ? !activePlat || activePlat === 'pcport' || activePlat === 'jsav'
+                      : activePlat === p.id;
                 return (
                   <button
                     key={p.id}
@@ -1191,11 +1196,21 @@ export const SaveEditorWorkspace: React.FC<SaveEditorWorkspaceProps> = ({ onNoti
                     className={`se-plat-tab ${isActive ? 'active' : ''}`}
                     disabled={!engineReady || !!busyMessage}
                     onClick={() => {
-                      handleSelectPlatformFilter(p.filter);
-                      refreshSources();
-                      setSourceModalOpen(true);
+                      if (p.id === 'xbox' || p.id === 'ps5') {
+                        setConsoleTab(p.id);
+                        setSection('console');
+                        saveEditorClient.getState().then(setState).catch(() => {});
+                      } else {
+                        handleSelectPlatformFilter('pcport');
+                        refreshSources();
+                        setSourceModalOpen(true);
+                      }
                     }}
-                    title={`Switch to or import ${p.label} saves`}
+                    title={
+                      p.id === 'pc'
+                        ? 'Browse PC Port (LarpCity & Darner) saves'
+                        : `Sign in, pull saves from ${p.label}, and send edited saves back`
+                    }
                   >
                     <PIcon size={12} />
                     <span>{p.label}</span>
@@ -1300,14 +1315,40 @@ export const SaveEditorWorkspace: React.FC<SaveEditorWorkspaceProps> = ({ onNoti
                   type="button"
                   className="se-btn se-btn-primary se-btn-sm"
                   disabled={!!busyMessage}
-                  onClick={handleApplyToPc}
+                  onClick={async () => {
+                    if (state?.xboxCloudSession) {
+                      if (pendingCount > 0) await handleCommitPending();
+                      setConsoleTab('xbox');
+                      setSection('console');
+                      return;
+                    }
+                    if (state?.console && !state?.localEdit && state?.hasSession) {
+                      if (pendingCount > 0) await handleCommitPending();
+                      setConsoleTab('ps5');
+                      setSection('console');
+                      return;
+                    }
+                    handleApplyToPc();
+                  }}
                   title={
-                    loadedContext?.canDirectApply
-                      ? `Back up and write edited save directly to ${loadedContext.sourceLabel}`
-                      : 'Export edited save archive for your selected platform'
+                    state?.xboxCloudSession
+                      ? 'Commit edits and send back to Xbox Live Cloud'
+                      : state?.console && !state?.localEdit && state?.hasSession
+                        ? 'Commit edits and send back to PlayStation 5'
+                        : loadedContext?.canDirectApply
+                          ? `Back up and write edited save directly to ${loadedContext.sourceLabel}`
+                          : 'Export edited save archive for your selected platform'
                   }
                 >
-                  {loadedContext && !loadedContext.canDirectApply ? (
+                  {state?.xboxCloudSession ? (
+                    <>
+                      <Upload size={14} /> Send to Xbox
+                    </>
+                  ) : state?.console && !state?.localEdit && state?.hasSession ? (
+                    <>
+                      <Upload size={14} /> Send to PS5
+                    </>
+                  ) : loadedContext && !loadedContext.canDirectApply ? (
                     <>
                       <Download size={14} /> Export Save
                     </>
@@ -1419,6 +1460,47 @@ export const SaveEditorWorkspace: React.FC<SaveEditorWorkspaceProps> = ({ onNoti
               <Loader2 size={34} className="se-spin" style={{ color: 'var(--se-accent-light)' }} />
               <h2>Initializing Save Editor</h2>
               <p>Starting binary parser &amp; ASAV v2 verification engine...</p>
+            </div>
+          ) : section === 'console' ? (
+            <div className="se-page-inner">
+              <ConsoleTransferPanel
+                engineState={state}
+                activeTab={consoleTab}
+                onChangeTab={setConsoleTab}
+                onRefreshState={async () => {
+                  try {
+                    const next = await saveEditorClient.getState();
+                    setState(next);
+                    return next;
+                  } catch {
+                    return null;
+                  }
+                }}
+                onOpenEditorAfterLoad={async (plat) => {
+                  const next = await saveEditorClient.getState();
+                  setState(next);
+                  const first = next.slots[0];
+                  setLoadedContext({
+                    sourceId: plat === 'xbox' ? 'xbox-cloud' : 'ps5-console',
+                    sourceLabel: plat === 'xbox' ? 'Xbox Live Cloud' : `PS5 (${next.console?.name || next.console?.host || 'Console'})`,
+                    runtimeLabel: plat === 'xbox' ? 'Xbox Series X|S' : 'PlayStation 5',
+                    platform: plat,
+                    platformLabel: plat === 'xbox' ? 'Xbox Cloud' : 'PS5 Data Transfer',
+                    compatibilityNote:
+                      plat === 'xbox'
+                        ? 'Synced with Xbox Live Connected Storage — edits push back to Xbox Cloud.'
+                        : 'Synced with PlayStation 5 Data Transfer — edits push back to your PS5.',
+                    canDirectApply: false
+                  });
+                  if (first) {
+                    setActiveSlotFile(first.file);
+                    await loadSlotCore(first.file, first);
+                    setSection('overview');
+                  }
+                }}
+                onImportLocalFile={(plat) => handleImportFile(undefined, plat)}
+                onNotify={onNotify}
+              />
             </div>
           ) : section === 'backups' ? (
             <div className="se-page-inner">

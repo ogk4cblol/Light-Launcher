@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.5.1] - 2026-12-09
+
+### Added
+- **Full Native Xbox Live Cloud & PlayStation 5 Sign-In / Pull / Send-Back (`Xbox & PS5 Sync`)**:
+  - **Xbox Series X|S (Xbox Live Cloud Connected Storage)**: Guided 4-step workflow inside Save Editor — Sign in with Xbox (Windows Microsoft broker + Open Xbox App helper), confirm account & connect to GTA VI Cloud Storage, download cloud saves and open directly in Save Editor (with automatic `xbox_sync()`), and send edited saves back to Xbox Cloud (with pre-upload backup & restore).
+  - **PlayStation 5 (GarlicSaves + PS5 Data Transfer + Own Jailbroken PS5 Worker)**: Guided 4-step workflow — GarlicSaves device-code sign-in (with browser launch, code copy, countdown & optional jailbroken PS5 worker settings), LAN PS5 discovery / Connect Last PS5 / manual IP + Windows Firewall helper, PS5 Data Transfer pairing & save download/decrypt, and re-signed Send Back to PS5 (with optional account transfer & IPv4/IPv6 toggles).
+  - Clicking **`Xbox`** or **`PS5`** in the Save Editor top bar now jumps straight into the corresponding console sign-in & transfer flow, and **`Apply Changes`** adapts dynamically to **`Send to Xbox`** / **`Send to PS5`** during active console sessions.
+
 ## [1.5.0] - 2026-12-09
 
 ### Fixed & Upgraded

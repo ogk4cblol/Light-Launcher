@@ -8,6 +8,7 @@ export type EditorSection =
   | 'completion'
   | 'trophies'
   | 'inspector'
+  | 'console'
   | 'backups';
 
 export type EditorSectionId = EditorSection;
@@ -45,6 +46,68 @@ export interface EngineSlotSummary {
 
 export type SlotSummary = EngineSlotSummary;
 
+export interface XboxCloudSaveItem {
+  container: string;
+  slot?: string;
+  title?: string;
+  percent?: number;
+  savedAt?: string;
+  cloudAt?: string;
+  replaced?: boolean;
+}
+
+export interface XboxCloudState {
+  supported: boolean;
+  experimental?: boolean;
+  identity?: { gamertag?: string; xuid?: string; account?: string } | null;
+  games?: Array<{ id: string; name: string }>;
+  connected?: boolean;
+  batch?: string | null;
+  folder?: string | null;
+  backupFolder?: string | null;
+  saves?: XboxCloudSaveItem[];
+  restored?: boolean;
+  editorActive?: boolean;
+  keys?: boolean;
+  transfer?: Record<string, unknown> | null;
+  canRestore?: boolean;
+  pending?: number;
+  sent?: boolean;
+}
+
+export interface GarlicAuthState {
+  signedIn: boolean;
+  username?: string | null;
+  stored?: boolean;
+  refused?: boolean;
+  signin?: {
+    status: string;
+    code?: string | null;
+    link?: string | null;
+    expiresIn?: number | null;
+    error?: string | null;
+    http?: number | null;
+    detail?: string | null;
+  };
+}
+
+export interface Ps5ConsoleInfo {
+  host: string;
+  name?: string;
+  id?: string;
+  model?: string;
+  paired?: boolean;
+  sameSubnet?: boolean | null;
+}
+
+export interface OwnPs5WorkerState {
+  on?: boolean;
+  host?: string;
+  keyPort?: number;
+  cryptPort?: number;
+  use?: string;
+}
+
 export interface EngineState {
   loaded: boolean;
   source?: string;
@@ -55,12 +118,25 @@ export interface EngineState {
     kind?: string | null;
     status?: string;
     stage?: string | null;
+    elapsed?: number | null;
+    stageElapsed?: number | null;
     error?: string | null;
     detail?: string;
     log?: string[];
   } | null;
   platform?: Record<string, unknown>;
   version?: string;
+  selectionId?: string | number | null;
+  localEdit?: boolean;
+  xboxCloudSession?: string | null;
+  hasSession?: boolean;
+  readyToUpload?: boolean;
+  xboxCloud?: XboxCloudState;
+  garlic?: GarlicAuthState;
+  console?: Ps5ConsoleInfo | null;
+  users?: Array<{ id: string; name?: string; titles?: string[] }>;
+  user?: { id: string; name?: string } | null;
+  ownPs5?: OwnPs5WorkerState | null;
 }
 
 export interface AmmoItem {

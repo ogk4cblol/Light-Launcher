@@ -84,6 +84,17 @@ describe('Light Launcher v1.5.0 Overhaul Verification', () => {
     );
     expect(seSrc).toContain("label: 'Xbox'");
     expect(seSrc).toContain("label: 'PS5'");
+    expect(seSrc).toContain("id: 'console'");
     expect(seSrc).toContain("id: 'backups'");
+
+    const consolePanelSrc = fs.readFileSync(
+      path.join(__dirname, '..', 'src', 'components', 'save-editor', 'panels', 'ConsoleTransferPanel.tsx'),
+      'utf8'
+    );
+    expect(consolePanelSrc).toContain('xboxSignIn');
+    expect(consolePanelSrc).toContain('xboxUpload');
+    expect(consolePanelSrc).toContain('ps5SignIn');
+    expect(consolePanelSrc).toContain('ps5Pair');
+    expect(consolePanelSrc).toContain('ps5Upload');
   });
 });
