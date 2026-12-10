@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { LauncherStateSnapshot } from '../../electron/services/types';
 import { EASE_OUT_EXPO } from '../lib/motion';
+import { SaveEditorMark } from './ui/StudioPrimitives';
 
 interface SidebarProps {
   state: LauncherStateSnapshot;
@@ -35,26 +36,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
       animate={{ width: collapsed ? 66 : 228 }}
       transition={{ duration: 0.22, ease: EASE_OUT_EXPO }}
     >
-      <div className="sidebar-brand" title="Light Launcher">
-        <svg className="brand-icon" viewBox="0 0 256 256">
-          <defs>
-            <linearGradient id="llGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-              <stop offset="0%" stopColor="#38bdf8" />
-              <stop offset="50%" stopColor="#a855f7" />
-              <stop offset="100%" stopColor="#ec4899" />
-            </linearGradient>
-          </defs>
-          <rect x="0" y="0" width="256" height="256" rx="56" fill="url(#llGrad)" />
-          <path d="M84 62 H118 L104 158 H164 L158 190 H66 Z" fill="#ffffff" />
-          <path
-            d="M176 132 L184 150 L203 152 L188 165 L192 184 L176 174 L160 184 L164 165 L149 152 L168 150 Z"
-            fill="#fef08a"
-          />
-        </svg>
+      <div className="sidebar-brand" title="Save Editor & Light Launcher">
+        <SaveEditorMark size={32} />
         {!collapsed && (
           <div className="brand-meta">
-            <span className="brand-title">Light Launcher</span>
-            <span className="brand-sub">LarpCity Edition</span>
+            <span className="brand-title">Save Editor</span>
+            <span className="brand-sub">Light Launcher</span>
           </div>
         )}
       </div>

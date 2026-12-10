@@ -1,0 +1,206 @@
+import React from 'react';
+import { Banknote, Building2, Coins, PiggyBank, RotateCcw, Vault } from 'lucide-react';
+import { PillBadge, StudioCard } from '../../ui/StudioPrimitives';
+import { EngineSlotSummary, MoneyItem, PendingPatch } from '../types';
+
+interface FinancesPanelProps {
+  slot: EngineSlotSummary;
+  pending: PendingPatch;
+  onUpdatePending: (updater: (prev: PendingPatch) => PendingPatch) => void;
+}
+
+const KIND_META: Record<string, { label: string; desc: string; Icon: React.FC<{ size?: number }> }> = {
+  cash: { label: 'Wallet Cash', desc: 'On-hand cash immediately available in free roam', Icon: Banknote },
+  bank: { label: 'BuckMe Bank Checking', desc: 'Primary bank balance (supports extended stack headroom)', Icon: Building2 },
+  savings: { label: 'Savings Account', desc: 'Secondary high-limit reserve account', Icon: PiggyBank },
+  stash: { label: 'Safehouse Stash', desc: 'Physical cash stored inside safehouse containers', Icon: Vault },
+  pending: { label: 'Pending Deposits', desc: 'Unclaimed heist/activity payouts awaiting clearance', Icon: Coins }
+};
+
+export const FinancesPanel: React.FC<FinancesPanelProps> = ({ slot, pending, onUpdatePending }) => {
+  const byChar: Array<{ inv: number; name: string; subtitle: string; items: MoneyItem[] }> = [
+    {
+      inv: 0,
+      name: 'Lucia Caminos',
+      subtitle: 'Primary Protagonist #1 · Inventory 0',
+      items: slot.items.filter((i) => i.inv === 0)
+    },
+    {
+      inv: 1,
+      name: 'Jason Duval',
+      subtitle: 'Primary Protagonist #2 · Inventory 1',
+      items: slot.items.filter((i) => i.inv === 1)
+    }
+  ];
+
+  const setAmount = (item: MoneyItem, nextVal: number, useStacks = false) => {
+    const cap = item.kind === 'bank' && useStacks && item.maxStacks ? item.maxStacks : Math.max(item.max, item.value);
+    const clamped = Math.max(0, Math.min(Math.round(nextVal), cap));
+    const key = `${item.inv}:${item.idx}`;
+
+    onUpdatePending((prev) => {
+      const nextMoney = { ...prev.money };
+      if (clamped === item.value && !useStacks) {
+        delete nextMoney[key];
+      } else {
+        nextMoney[key] = {
+          inv: item.inv,
+          idx: item.idx,
+          value: item.value,
+          newValue: clamped,
+          ...(item.kind === 'bank' ? { stacks: useStacks } : {})
+        };
+      }
+      return { ...prev, money: nextMoney };
+    });
+  };
+
+  const resetItem = (item: MoneyItem) => {
+    const key = `${item.inv}:${item.idx}`;
+    onUpdatePending((prev) => {
+      const nextMoney = { ...prev.money };
+      delete nextMoney[key];
+      return { ...prev, money: nextMoney };
+    });
+  };
+
+  return (
+    <div className="se-panel-flow">
+      <div className="se-section-intro">
+        <div>
+          <h2 className="se-view-heading">Finances &amp; Economy</h2>
+          <p className="se-view-sub">
+            Adjust cash, bank accounts, savings, and stashes for Lucia and Jason. Values automatically respect safe game caps.
+          </p>
+        </div>
+      </div>
+
+      <div className="se-char-fin-grid">
+        {byChar.map((char) => (
+          <StudioCard
+            key={char.inv}
+            title={char.name}
+            subtitle={char.subtitle}
+            badge={<PillBadge tone="purple">{char.items.length} accounts</PillBadge>}
+          >
+            {char.items.length === 0 ? (
+              <div className="se-empty-inline">
+                <span>No currency accounts initialized for {char.name} in this save yet.</span>
+              </div>
+            ) : (
+              <div className="se-money-stack">
+                {char.items.map((item) => {
+                  const key = `${item.inv}:${item.idx}`;
+                  const staged = pending.money[key];
+                  const curVal = staged ? staged.newValue : item.value;
+                  const useStacks = Boolean(staged?.stacks);
+                  const maxAllowed = item.kind === 'bank' && useStacks && item.maxStacks ? item.maxStacks : item.max;
+                  const meta = KIND_META[item.kind] || {
+                    label: item.kind.toUpperCase(),
+                    desc: 'Currency balance',
+                    Icon: Coins
+                  };
+                  const delta = curVal - item.value;
+                  const Icon = meta.Icon;
+
+                  return (
+                    <div key={key} className={`se-money-row ${staged ? 'staged' : ''}`}>
+                      <div className="se-money-head">
+                        <div className="se-money-title-group">
+                          <span className="se-money-ico"><Icon size={16} /></span>
+                          <div>
+                            <div className="se-money-name">
+                              {meta.label}
+                              {item.experimental && <PillBadge tone="amber">Experimental</PillBadge>}
+                            </div>
+                            <div className="se-money-desc">{meta.desc}</div>
+                          </div>
+                        </div>
+                        <div className="se-money-right">
+                          {delta !== 0 && (
+                            <PillBadge tone={delta > 0 ? 'green' : 'amber'}>
+                              {delta > 0 ? '+' : ''}
+                              ${delta.toLocaleString()}
+                            </PillBadge>
+                          )}
+                          {staged && (
+                            <button
+                              type="button"
+                              className="se-icon-btn"
+                              title="Reset field"
+                              onClick={() => resetItem(item)}
+                            >
+                              <RotateCcw size={13} />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="se-money-controls">
+                        <div className="se-currency-input-wrap">
+                          <span className="se-currency-prefix">$</span>
+                          <input
+                            type="number"
+                            className="se-currency-input"
+                            min={0}
+                            max={Math.max(maxAllowed, item.value)}
+                            value={curVal}
+                            onChange={(e) => setAmount(item, Number(e.target.value) || 0, useStacks)}
+                          />
+                        </div>
+                        <div className="se-preset-chips">
+                          <button
+                            type="button"
+                            className="se-chip"
+                            onClick={() => setAmount(item, curVal + 10000, useStacks)}
+                          >
+                            +$10K
+                          </button>
+                          <button
+                            type="button"
+                            className="se-chip"
+                            onClick={() => setAmount(item, curVal + 100000, useStacks)}
+                          >
+                            +$100K
+                          </button>
+                          <button
+                            type="button"
+                            className="se-chip"
+                            onClick={() => setAmount(item, curVal + 1000000, useStacks)}
+                          >
+                            +$1M
+                          </button>
+                          <button
+                            type="button"
+                            className="se-chip se-chip-accent"
+                            onClick={() => setAmount(item, maxAllowed, useStacks)}
+                          >
+                            Max (${maxAllowed.toLocaleString()})
+                          </button>
+                        </div>
+                      </div>
+
+                      {item.kind === 'bank' && item.maxStacks && item.maxStacks > item.max && (
+                        <label className="se-inline-check">
+                          <input
+                            type="checkbox"
+                            checked={useStacks}
+                            onChange={(e) => setAmount(item, curVal, e.target.checked)}
+                          />
+                          <span>
+                            Enable BuckMe extended bank stacks (raises cap from ${item.max.toLocaleString()} to $
+                            {item.maxStacks.toLocaleString()})
+                          </span>
+                        </label>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </StudioCard>
+        ))}
+      </div>
+    </div>
+  );
+};

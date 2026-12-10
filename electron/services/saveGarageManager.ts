@@ -70,7 +70,7 @@ function httpRequest(
     );
 
     req.on('timeout', () => {
-      req.destroy(new Error('Save Garage request timed out'));
+      req.destroy(new Error('Save Editor engine request timed out'));
     });
     req.on('error', reject);
     if (bodyBuf) req.write(bodyBuf);
@@ -731,7 +731,7 @@ export class SaveGarageManager {
     }
 
     if (filesWritten === 0) {
-      throw new Error('Exported ZIP did not contain any 7952987A/saves/ files.');
+      throw new Error('Exported archive did not contain any 7952987A/saves/ files.');
     }
 
     this.onLog(
@@ -745,5 +745,163 @@ export class SaveGarageManager {
       destPath,
       filesWritten
     };
+  }
+
+  /**
+   * Generic authenticated JSON bridge to the headless local Save Engine (/api/*).
+   */
+  async apiRequest<T = Record<string, unknown>>(
+    method: 'GET' | 'POST',
+    endpoint: string,
+    body?: unknown,
+    configuredDir?: string,
+    larpDir?: string
+  ): Promise<{ statusCode: number; data: T }> {
+    if (!endpoint.startsWith('/api/')) {
+      throw new Error('Save Editor API endpoint must start with /api/');
+    }
+    if (!this.isRunning()) {
+      await this.start(configuredDir, larpDir);
+    }
+    const url = this.getUrl();
+    if (!url) throw new Error('Save Editor engine is not running.');
+
+    const headers: Record<string, string> = {};
+    let payload: string | undefined;
+    if (method === 'POST' && body !== undefined) {
+      headers['Content-Type'] = 'application/json';
+      payload = JSON.stringify(body);
+    }
+    return httpJson<T>(`${url}${endpoint}`, {
+      method,
+      headers,
+      body: payload,
+      timeoutMs: 30000
+    });
+  }
+
+  /**
+   * Imports an external save file or archive (PC Port ZIP, Xbox container, PS5 save, or raw decrypted JSAV).
+   */
+  async importSaveFile(
+    filePath: string,
+    configuredDir?: string,
+    larpDir?: string
+  ): Promise<{ openedName: string; slot: string }> {
+    const url = await this.ensureReadyWithKeys(configuredDir, larpDir);
+    if (!fs.existsSync(filePath)) {
+      throw new Error(`File not found: ${filePath}`);
+    }
+    const raw = fs.readFileSync(filePath);
+    const baseName = path.basename(filePath);
+
+    // Close existing local edit if open
+    const stateRes = await httpJson<{ localEdit?: boolean; selectionId?: string }>(`${url}/api/state`, {
+      timeoutMs: 5000
+    });
+    if (stateRes.data?.localEdit) {
+      await httpJson(`${url}/api/local-close`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ selectionId: stateRes.data.selectionId }),
+        timeoutMs: 10000
+      });
+    }
+
+    // Try platform inspect first (handles PC Port ZIP, Xbox/PS5 containers)
+    const ins = await httpJson<{
+      id?: string;
+      platform?: string;
+      saves?: Array<{ id: string | number; slot?: string; title?: string }>;
+      error?: string;
+      detail?: string;
+    }>(`${url}/api/platform/inspect?name=${encodeURIComponent(baseName)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream' },
+      body: raw,
+      timeoutMs: 30000
+    });
+
+    if (ins.statusCode < 400 && ins.data?.id && Array.isArray(ins.data.saves) && ins.data.saves.length > 0) {
+      const first = ins.data.saves[0];
+      const plat = ins.data.platform === 'ps5' ? 'ps5' : 'pcport';
+      const openRes = await httpJson<{ error?: string; detail?: string }>(`${url}/api/platform/open`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: ins.data.id, save: first.id, platform: plat }),
+        timeoutMs: 30000
+      });
+      if (openRes.statusCode >= 400) {
+        throw new Error(openRes.data?.detail || openRes.data?.error || `Failed to open imported save (HTTP ${openRes.statusCode})`);
+      }
+      this.onLog(`Imported external save ${first.slot || baseName} into Save Editor.`);
+      return { openedName: first.title || baseName, slot: String(first.slot || baseName) };
+    }
+
+    // Fallback: open raw decrypted JSAV file directly
+    const rawOpen = await httpJson<{ error?: string; detail?: string }>(
+      `${url}/api/local-open?name=${encodeURIComponent(baseName)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream' },
+        body: raw,
+        timeoutMs: 30000
+      }
+    );
+    if (rawOpen.statusCode >= 400) {
+      throw new Error(
+        rawOpen.data?.detail || rawOpen.data?.error || ins.data?.detail || ins.data?.error || 'Unsupported save file format.'
+      );
+    }
+    this.onLog(`Opened decrypted save file ${baseName} in Save Editor.`);
+    return { openedName: baseName, slot: baseName };
+  }
+
+  /**
+   * Exports the active edited save to a user-selected file on disk.
+   */
+  async exportEditedSaveToFile(
+    target: 'pcport' | 'xbox' | 'ps5-file' | 'ps5-container',
+    destFilePath: string,
+    targetSlot?: string
+  ): Promise<{ destPath: string; bytes: number }> {
+    const url = this.getUrl();
+    if (!url) throw new Error('Save Editor engine is not running.');
+
+    const stateRes = await httpJson<{ localEdit?: boolean; selectionId?: string }>(`${url}/api/state`, {
+      timeoutMs: 5000
+    });
+    if (!stateRes.data?.localEdit || !stateRes.data?.selectionId) {
+      throw new Error('No save is currently open in Save Editor.');
+    }
+
+    const payload: Record<string, unknown> = {
+      selectionId: stateRes.data.selectionId,
+      target,
+      mode: 'folder'
+    };
+    if (targetSlot) payload.slot = targetSlot;
+
+    const expRes = await httpJson<{ id?: string; error?: string; detail?: string }>(`${url}/api/platform/export`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      timeoutMs: 30000
+    });
+    if (expRes.statusCode >= 400 || !expRes.data?.id) {
+      throw new Error(expRes.data?.detail || expRes.data?.error || `Export failed (HTTP ${expRes.statusCode})`);
+    }
+
+    const dlRes = await httpRequest(`${url}/api/platform/download?id=${encodeURIComponent(expRes.data.id)}`, {
+      timeoutMs: 30000
+    });
+    if (dlRes.statusCode !== 200 || dlRes.body.length === 0) {
+      throw new Error(`Export download failed (HTTP ${dlRes.statusCode})`);
+    }
+
+    fs.mkdirSync(path.dirname(destFilePath), { recursive: true });
+    fs.writeFileSync(destFilePath, dlRes.body);
+    this.onLog(`Exported ${target} save archive to ${destFilePath} (${dlRes.body.length} bytes).`);
+    return { destPath: destFilePath, bytes: dlRes.body.length };
   }
 }

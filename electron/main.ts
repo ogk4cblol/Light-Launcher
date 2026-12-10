@@ -94,15 +94,22 @@ function createWindow(): void {
   const settings = configManager.getSettings();
   const bounds = settings.windowBounds;
 
+  const rawW = bounds.width || 1440;
+  const rawH = bounds.height || 900;
+  // Smoothly upgrade legacy <= 1280x800 default bounds to the spacious 1440x900 layout
+  const isLegacyDefault = rawW <= 1280 && rawH <= 800;
+  const initW = isLegacyDefault ? 1440 : Math.max(rawW, 1080);
+  const initH = isLegacyDefault ? 900 : Math.max(rawH, 720);
+
   mainWindow = new BrowserWindow({
-    width: Math.max(bounds.width || 1280, 960),
-    height: Math.max(bounds.height || 800, 640),
+    width: initW,
+    height: initH,
     x: bounds.x,
     y: bounds.y,
-    minWidth: 960,
-    minHeight: 640,
+    minWidth: 1080,
+    minHeight: 720,
     frame: false,
-    backgroundColor: '#050507',
+    backgroundColor: '#0c0d11',
     icon: path.join(__dirname, '..', 'assets', 'icon.ico'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -533,7 +540,7 @@ function registerIpcHandlers(): void {
     notifyStateChanged();
   });
 
-  // Save Garage (Embedded Save Editor + PC Save Bridge)
+  // Save Editor (Headless Backend Bridge + PC Save Workflow)
   ipcMain.handle('save-garage:status', async () => {
     const s = configManager.getSettings();
     return saveGarageManager.getStatus(s.saveGarageDir, s.larpDir);
@@ -586,6 +593,54 @@ function registerIpcHandlers(): void {
     notifyStateChanged();
     return res;
   });
+
+  ipcMain.handle(
+    'save-editor:api',
+    async (_e, method: 'GET' | 'POST', endpoint: string, body?: unknown) => {
+      const s = configManager.getSettings();
+      return saveGarageManager.apiRequest(method, endpoint, body, s.saveGarageDir, s.larpDir);
+    }
+  );
+
+  ipcMain.handle('save-editor:import-file', async (_e, filePath?: string) => {
+    const s = configManager.getSettings();
+    let chosen = filePath;
+    if (!chosen) {
+      const pick = await dialog.showOpenDialog(mainWindow!, {
+        title: 'Import Save File or Backup Archive',
+        properties: ['openFile'],
+        filters: [
+          { name: 'Save Files & Archives', extensions: ['zip', 'dat', 'sav', 'bin', 'json'] },
+          { name: 'All Files', extensions: ['*'] }
+        ]
+      });
+      if (pick.canceled || pick.filePaths.length === 0) return null;
+      chosen = pick.filePaths[0];
+    }
+    return saveGarageManager.importSaveFile(chosen, s.saveGarageDir, s.larpDir);
+  });
+
+  ipcMain.handle(
+    'save-editor:export-file',
+    async (_e, target: 'pcport' | 'xbox' | 'ps5-file' | 'ps5-container', targetSlot?: string) => {
+      const defaultName =
+        target === 'pcport'
+          ? 'GTA6-SaveEditor-PC-Port.zip'
+          : target === 'xbox'
+            ? 'GTA6-SaveEditor-Xbox.zip'
+            : 'GTA6-SaveEditor-PS5.zip';
+      const saveDlg = await dialog.showSaveDialog(mainWindow!, {
+        title: 'Export Edited Save',
+        defaultPath: defaultName,
+        filters: [
+          { name: 'ZIP Archive', extensions: ['zip'] },
+          { name: 'All Files', extensions: ['*'] }
+        ]
+      });
+      if (saveDlg.canceled || !saveDlg.filePath) return null;
+      return saveGarageManager.exportEditedSaveToFile(target, saveDlg.filePath, targetSlot);
+    }
+  );
 
   // Menyoo & Mods
   ipcMain.handle('mods:menyoo-check', async () => {

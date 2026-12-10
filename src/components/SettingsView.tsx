@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import {
-  CheckCircle2,
   Download,
   FolderOpen,
   Info,
@@ -16,6 +15,8 @@ import {
   LauncherStateSnapshot,
   LauncherUpdateState
 } from '../../electron/services/types';
+import { ConfirmDialog } from './ui/ConfirmDialog';
+import { CustomSelect } from './ui/CustomSelect';
 import { ToggleSwitch } from './ToggleSwitch';
 
 interface SettingsViewProps {
@@ -46,6 +47,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 }) => {
   const [cat, setCat] = useState<Category>(initialCategory || 'updates');
   const [showNotes, setShowNotes] = useState(false);
+  const [confirmAction, setConfirmAction] = useState<'shader' | 'reset' | null>(null);
   const s = state.settings;
 
   useEffect(() => {
@@ -65,16 +67,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <div>
           <h1 className="page-title">Settings</h1>
           <p className="page-subtitle">
-            All graphics and runtime settings write directly to LarpCity&apos;s real configuration files.
+            Configure Save Editor preferences, LarpCity graphics files, backups, and automatic signed updates.
           </p>
         </div>
       </div>
 
-      <div className="btn-row">
+      <div className="se-seg-tabs" style={{ width: 'fit-content', flexWrap: 'wrap' }}>
         {(['general', 'appearance', 'installation', 'graphics', 'updates', 'saves', 'advanced', 'about'] as Category[]).map((c) => (
           <button
             key={c}
-            className={`btn ${cat === c ? 'btn-primary' : ''}`}
+            type="button"
+            className={`se-seg-tab ${cat === c ? 'active' : ''}`}
             onClick={() => setCat(c)}
             style={{ textTransform: 'capitalize' }}
           >
@@ -88,27 +91,27 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div className="form-grid" style={{ marginBottom: 14 }}>
             <div className="field">
               <label>Accent Color</label>
-              <select
-                className="select"
+              <CustomSelect
                 value={s.uiAccent || 'purple'}
-                onChange={(e) => onUpdate({ uiAccent: e.target.value as LauncherSettings['uiAccent'] })}
-              >
-                <option value="purple">Violet Purple (Default)</option>
-                <option value="blue">Electric Blue</option>
-                <option value="pink">Vice Magenta</option>
-                <option value="amber">Sunset Amber</option>
-              </select>
+                onChange={(v) => onUpdate({ uiAccent: v as LauncherSettings['uiAccent'] })}
+                options={[
+                  { value: 'purple', label: 'Violet Purple (Default)', badge: 'Studio' },
+                  { value: 'blue', label: 'Electric Blue' },
+                  { value: 'pink', label: 'Vice Magenta' },
+                  { value: 'amber', label: 'Sunset Amber' }
+                ]}
+              />
             </div>
             <div className="field">
               <label>Layout Density</label>
-              <select
-                className="select"
+              <CustomSelect
                 value={s.uiDensity || 'comfortable'}
-                onChange={(e) => onUpdate({ uiDensity: e.target.value as LauncherSettings['uiDensity'] })}
-              >
-                <option value="comfortable">Comfortable (1280×800+)</option>
-                <option value="compact">Compact</option>
-              </select>
+                onChange={(v) => onUpdate({ uiDensity: v as LauncherSettings['uiDensity'] })}
+                options={[
+                  { value: 'comfortable', label: 'Comfortable (1440×900+)' },
+                  { value: 'compact', label: 'Compact' }
+                ]}
+              />
             </div>
           </div>
           <div className="toggle-row">
@@ -130,7 +133,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div className="toggle-row">
             <div>
               <div style={{ fontWeight: 600, fontSize: 13.5 }}>Launch on Windows startup</div>
-              <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>Start Light Launcher automatically when you sign in.</div>
+              <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>Start automatically when you sign in to Windows.</div>
             </div>
             <ToggleSwitch
               checked={s.launchOnStartup}
@@ -140,19 +143,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
           <div className="toggle-row">
             <div>
-              <div style={{ fontWeight: 600, fontSize: 13.5 }}>Minimize launcher when playing</div>
-              <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>Minimize Light Launcher automatically when GTA VI starts.</div>
+              <div style={{ fontWeight: 600, fontSize: 13.5 }}>Minimize when playing</div>
+              <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>Minimize the window automatically when GTA VI starts.</div>
             </div>
             <ToggleSwitch
               checked={s.minimizeOnPlay}
               onChange={(v) => onUpdate({ minimizeOnPlay: v })}
-              ariaLabel="Minimize launcher when playing"
+              ariaLabel="Minimize when playing"
             />
           </div>
           <div className="toggle-row">
             <div>
-              <div style={{ fontWeight: 600, fontSize: 13.5 }}>Remember window size & position</div>
-              <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>Restore window dimensions between sessions.</div>
+              <div style={{ fontWeight: 600, fontSize: 13.5 }}>Remember window size &amp; position</div>
+              <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>Restore your preferred dimensions between sessions (defaults to 1440×900).</div>
             </div>
             <ToggleSwitch
               checked={s.rememberWindowSize}
@@ -253,39 +256,39 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div className="form-grid">
             <div className="field">
               <label>Console Preset</label>
-              <select
-                className="select"
+              <CustomSelect
                 value={s.consolePreset}
-                onChange={(e) => onUpdate({ consolePreset: e.target.value as 'series-x' | 'series-s' })}
-              >
-                <option value="series-x">Xbox Series X (6236 MB default budget)</option>
-                <option value="series-s">Xbox Series S (3977 MB default budget)</option>
-              </select>
+                onChange={(v) => onUpdate({ consolePreset: v as 'series-x' | 'series-s' })}
+                options={[
+                  { value: 'series-x', label: 'Xbox Series X', description: '6236 MB default stream budget' },
+                  { value: 'series-s', label: 'Xbox Series S', description: '3977 MB default stream budget' }
+                ]}
+              />
             </div>
             <div className="field">
               <label>Preferred GPU Variant</label>
-              <select
-                className="select"
+              <CustomSelect
                 value={s.preferredGpuVendor}
-                onChange={(e) => onUpdate({ preferredGpuVendor: e.target.value as LauncherSettings['preferredGpuVendor'] })}
-              >
-                <option value="auto">Auto ({state.hardware.recommendedGpuBuild.toUpperCase()})</option>
-                <option value="nvidia">NVIDIA</option>
-                <option value="amd">AMD</option>
-                <option value="intel">Intel Arc</option>
-              </select>
+                onChange={(v) => onUpdate({ preferredGpuVendor: v as LauncherSettings['preferredGpuVendor'] })}
+                options={[
+                  { value: 'auto', label: `Auto (${state.hardware.recommendedGpuBuild.toUpperCase()})` },
+                  { value: 'nvidia', label: 'NVIDIA' },
+                  { value: 'amd', label: 'AMD' },
+                  { value: 'intel', label: 'Intel Arc' }
+                ]}
+              />
             </div>
             <div className="field">
               <label>Frame Rate Target (options.ini)</label>
-              <select
-                className="select"
+              <CustomSelect
                 value={s.frameRate}
-                onChange={(e) => onUpdate({ frameRate: e.target.value as '30' | '40' | '60' })}
-              >
-                <option value="30">30 FPS</option>
-                <option value="40">40 FPS</option>
-                <option value="60">60 FPS</option>
-              </select>
+                onChange={(v) => onUpdate({ frameRate: v as '30' | '40' | '60' })}
+                options={[
+                  { value: '30', label: '30 FPS' },
+                  { value: '40', label: '40 FPS' },
+                  { value: '60', label: '60 FPS' }
+                ]}
+              />
             </div>
             <div className="field">
               <label>Stream Budget MB (options.ini)</label>
@@ -298,51 +301,57 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
             <div className="field">
               <label>Output Resolution (settings.ini)</label>
-              <select className="select" value={s.resolution} onChange={(e) => onUpdate({ resolution: e.target.value })}>
-                {['default', '3840x2160', '3440x1440', '2560x1440', '1920x1080', '1664x936', '1280x720'].map((r) => (
-                  <option key={r} value={r}>{r}</option>
-                ))}
-              </select>
+              <CustomSelect
+                value={s.resolution}
+                onChange={(v) => onUpdate({ resolution: v })}
+                options={['default', '3840x2160', '3440x1440', '2560x1440', '1920x1080', '1664x936', '1280x720'].map((r) => ({
+                  value: r,
+                  label: r
+                }))}
+              />
             </div>
             <div className="field">
               <label>Upscaler</label>
-              <select className="select" value={s.upscaler} onChange={(e) => onUpdate({ upscaler: e.target.value })}>
-                {['default', 'off', 'dlss', 'fsr', 'dittosr'].map((v) => (
-                  <option key={v} value={v}>{v}</option>
-                ))}
-              </select>
+              <CustomSelect
+                value={s.upscaler}
+                onChange={(v) => onUpdate({ upscaler: v })}
+                options={['default', 'off', 'dlss', 'fsr', 'dittosr'].map((v) => ({ value: v, label: v.toUpperCase() }))}
+              />
             </div>
             <div className="field">
               <label>Upscaler Mode</label>
-              <select className="select" value={s.upscalerMode} onChange={(e) => onUpdate({ upscalerMode: e.target.value })}>
-                {['default', 'native', 'ultra quality', 'quality', 'balanced', 'performance', 'ultra performance'].map((v) => (
-                  <option key={v} value={v}>{v}</option>
-                ))}
-              </select>
+              <CustomSelect
+                value={s.upscalerMode}
+                onChange={(v) => onUpdate({ upscalerMode: v })}
+                options={['default', 'native', 'ultra quality', 'quality', 'balanced', 'performance', 'ultra performance'].map((v) => ({
+                  value: v,
+                  label: v
+                }))}
+              />
             </div>
             <div className="field">
               <label>Frame Generation</label>
-              <select className="select" value={s.frameGeneration} onChange={(e) => onUpdate({ frameGeneration: e.target.value })}>
-                {['default', 'off', '2x', '3x', '4x', '5x', '6x'].map((v) => (
-                  <option key={v} value={v}>{v}</option>
-                ))}
-              </select>
+              <CustomSelect
+                value={s.frameGeneration}
+                onChange={(v) => onUpdate({ frameGeneration: v })}
+                options={['default', 'off', '2x', '3x', '4x', '5x', '6x'].map((v) => ({ value: v, label: v }))}
+              />
             </div>
             <div className="field">
               <label>NVIDIA Reflex</label>
-              <select className="select" value={s.reflex} onChange={(e) => onUpdate({ reflex: e.target.value })}>
-                {['default', 'off', 'on', 'boost'].map((v) => (
-                  <option key={v} value={v}>{v}</option>
-                ))}
-              </select>
+              <CustomSelect
+                value={s.reflex}
+                onChange={(v) => onUpdate({ reflex: v })}
+                options={['default', 'off', 'on', 'boost'].map((v) => ({ value: v, label: v }))}
+              />
             </div>
             <div className="field">
               <label>Texture Detail</label>
-              <select className="select" value={s.textureDetail} onChange={(e) => onUpdate({ textureDetail: e.target.value })}>
-                {['default', 'full', '1 level down', '2 levels down'].map((v) => (
-                  <option key={v} value={v}>{v}</option>
-                ))}
-              </select>
+              <CustomSelect
+                value={s.textureDetail}
+                onChange={(v) => onUpdate({ textureDetail: v })}
+                options={['default', 'full', '1 level down', '2 levels down'].map((v) => ({ value: v, label: v }))}
+              />
             </div>
           </div>
         </div>
@@ -350,13 +359,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
       {cat === 'updates' && (
         <>
-          {/* Light Launcher + Save Editor Official Self-Updater */}
           <div className="panel" style={{ marginBottom: 14 }}>
             <div className="panel-header" style={{ marginBottom: 12 }}>
               <div>
-                <h2 className="panel-title">Light Launcher &amp; Save Editor Updates</h2>
+                <h2 className="panel-title">Save Editor &amp; Light Launcher Updates</h2>
                 <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
-                  Signed Ed25519 updates via your VPS API ({s.launcherUpdateServerUrl || 'https://srv1693341.hstgr.cloud'}) + GitHub Releases
+                  Signed Ed25519 updates via VPS API ({s.launcherUpdateServerUrl || 'https://srv1693341.hstgr.cloud'}) + GitHub Releases
                 </div>
               </div>
               <span
@@ -369,7 +377,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   letterSpacing: '0.05em',
                   background:
                     launcherUpdate?.status === 'update-available' || launcherUpdate?.status === 'ready-to-install'
-                      ? 'rgba(168, 85, 247, 0.2)'
+                      ? 'rgba(139, 92, 246, 0.22)'
                       : launcherUpdate?.status === 'up-to-date'
                         ? 'rgba(34, 197, 94, 0.15)'
                         : launcherUpdate?.status === 'failed' || launcherUpdate?.status === 'offline'
@@ -381,7 +389,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       ? '#4ade80'
                       : launcherUpdate?.status === 'failed' || launcherUpdate?.status === 'offline'
                         ? '#f87171'
-                        : '#d8b4fe'
+                        : '#c4b5fd'
                 }}
               >
                 {launcherUpdate?.status || 'idle'}
@@ -395,7 +403,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
               <div className="field">
                 <label>Latest Available</label>
-                <div style={{ fontWeight: 700, fontSize: 15, paddingTop: 4, color: 'var(--accent-blue)' }}>
+                <div style={{ fontWeight: 700, fontSize: 15, paddingTop: 4, color: 'var(--se-accent-light)' }}>
                   {launcherUpdate?.latestVersion ? `v${launcherUpdate.latestVersion}` : '—'}
                 </div>
               </div>
@@ -423,7 +431,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   padding: '10px 12px',
                   borderRadius: 10,
                   marginBottom: 14,
-                  background: 'rgba(8, 10, 16, 0.72)',
+                  background: 'rgba(10, 11, 16, 0.85)',
                   border: '1px solid var(--border-subtle)'
                 }}
               >
@@ -445,7 +453,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       width: `${launcherUpdate.download.percent}%`,
                       background: launcherUpdate.download.verified
                         ? '#22c55e'
-                        : 'linear-gradient(90deg, var(--accent-purple), var(--accent-blue))',
+                        : 'linear-gradient(90deg, #8b5cf6, #a78bfa)',
                       transition: 'width 150ms ease'
                     }}
                   />
@@ -471,12 +479,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
             <div className="btn-row" style={{ marginBottom: 14 }}>
               <button
-                className="btn btn-primary"
+                className="se-btn se-btn-primary"
                 disabled={launcherUpdate?.status === 'checking' || launcherUpdate?.status === 'downloading'}
                 onClick={async () => {
                   const res = await window.lightLauncher.launcherUpdaterCheck();
-                  if (res.status === 'update-available') onToast(`Light Launcher v${res.latestVersion} is available!`);
-                  else if (res.status === 'up-to-date') onToast(`Light Launcher v${state.appVersion} is up to date.`);
+                  if (res.status === 'update-available') onToast(`Version v${res.latestVersion} is available!`);
+                  else if (res.status === 'up-to-date') onToast(`v${state.appVersion} is up to date.`);
                   else if (res.error) onToast(res.error);
                 }}
               >
@@ -485,7 +493,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
               {launcherUpdate?.status === 'update-available' && (
                 <button
-                  className="btn"
+                  className="se-btn se-btn-ghost"
                   onClick={() =>
                     window.lightLauncher
                       .launcherUpdaterDownload()
@@ -497,15 +505,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               )}
 
               {launcherUpdate?.status === 'downloading' && (
-                <button className="btn btn-danger" onClick={() => window.lightLauncher.launcherUpdaterCancel()}>
+                <button className="se-btn se-btn-danger" onClick={() => window.lightLauncher.launcherUpdaterCancel()}>
                   <XCircle size={14} /> Cancel Download
                 </button>
               )}
 
               {launcherUpdate?.status === 'ready-to-install' && (
                 <button
-                  className="btn btn-primary"
-                  style={{ background: 'linear-gradient(135deg, #22c55e, #16a34a)' }}
+                  className="se-btn se-btn-success"
                   onClick={() =>
                     window.lightLauncher
                       .launcherUpdaterInstall(false)
@@ -517,7 +524,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               )}
 
               {launcherUpdate?.release?.releaseNotes && (
-                <button className="btn" onClick={() => setShowNotes((v) => !v)}>
+                <button className="se-btn se-btn-ghost" onClick={() => setShowNotes((v) => !v)}>
                   <Info size={14} /> {showNotes ? 'Hide' : 'View'} Release Notes
                 </button>
               )}
@@ -528,7 +535,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 style={{
                   padding: '10px 12px',
                   borderRadius: 8,
-                  background: 'rgba(6, 8, 12, 0.85)',
+                  background: 'rgba(10, 11, 16, 0.92)',
                   border: '1px solid var(--border-hairline)',
                   fontSize: 12,
                   whiteSpace: 'pre-wrap',
@@ -545,14 +552,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <div className="form-grid" style={{ marginBottom: 10 }}>
               <div className="field">
                 <label>Release Channel</label>
-                <select
-                  className="select"
+                <CustomSelect
                   value={s.launcherUpdateChannel || 'stable'}
-                  onChange={(e) => onUpdate({ launcherUpdateChannel: e.target.value as 'stable' | 'beta' })}
-                >
-                  <option value="stable">Stable (Recommended)</option>
-                  <option value="beta">Include Beta Releases</option>
-                </select>
+                  onChange={(v) => onUpdate({ launcherUpdateChannel: v as 'stable' | 'beta' })}
+                  options={[
+                    { value: 'stable', label: 'Stable (Recommended)' },
+                    { value: 'beta', label: 'Include Beta Releases' }
+                  ]}
+                />
               </div>
               <div className="field">
                 <label>Official Update API Endpoint (HTTPS)</label>
@@ -600,19 +607,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
           </div>
 
-          {/* LarpCity Runtime Updates */}
           <div className="panel">
             <div className="form-grid" style={{ marginBottom: 14 }}>
               <div className="field">
                 <label>LarpCity Release Channel</label>
-                <select
-                  className="select"
+                <CustomSelect
                   value={s.releaseChannel}
-                  onChange={(e) => onUpdate({ releaseChannel: e.target.value as 'stable' | 'experimental' })}
-                >
-                  <option value="stable">Stable releases only</option>
-                  <option value="experimental">Include experimental / release candidates</option>
-                </select>
+                  onChange={(v) => onUpdate({ releaseChannel: v as 'stable' | 'experimental' })}
+                  options={[
+                    { value: 'stable', label: 'Stable releases only' },
+                    { value: 'experimental', label: 'Include experimental / release candidates' }
+                  ]}
+                />
               </div>
               <div className="field">
                 <label>GitHub Releases Repository</label>
@@ -693,15 +699,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             >
               <Wrench size={14} /> Apply NVIDIA Shader Heap Fix (2048 MB)
             </button>
-            <button
-              className="btn"
-              onClick={async () => {
-                if (window.confirm('Clear LarpCity shader cache? The next launch will rebuild shaders.')) {
-                  await window.lightLauncher.clearShaderCache();
-                  onToast('Cleared shader cache.');
-                }
-              }}
-            >
+            <button className="btn" onClick={() => setConfirmAction('shader')}>
               <Trash2 size={14} /> Clear Shader Cache
             </button>
             <button
@@ -722,49 +720,64 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             >
               <Download size={14} /> Export Diagnostics
             </button>
-            <button
-              className="btn btn-danger"
-              onClick={async () => {
-                if (window.confirm('Reset all Light Launcher settings to defaults? Your game files and saves will not be touched.')) {
-                  await window.lightLauncher.resetSettings();
-                  onToast('Settings reset to defaults.');
-                }
-              }}
-            >
+            <button className="btn btn-danger" onClick={() => setConfirmAction('reset')}>
               Reset Settings
             </button>
           </div>
           <div style={{ marginTop: 18, fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.6 }}>
-            <strong>Light Launcher v{state.appVersion}</strong> · Integrated Save Editor · Signed HTTPS Updates
+            <strong>Save Editor &amp; Light Launcher v{state.appVersion}</strong> · Original Studio UI · Signed HTTPS Updates
           </div>
         </div>
       )}
 
       {cat === 'about' && (
         <div className="panel">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12 }}>
-            <ShieldCheck size={20} style={{ color: 'var(--accent-purple)' }} />
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 14 }}>
+            <ShieldCheck size={22} style={{ color: 'var(--se-accent-light)' }} />
             <div>
-              <div style={{ fontSize: 16, fontWeight: 700 }}>Light Launcher &amp; Save Editor v{state.appVersion}</div>
-              <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                Independent open-source desktop launcher, PC save manager, and Save Editor
+              <div style={{ fontSize: 17, fontWeight: 700 }}>Save Editor &amp; Light Launcher v{state.appVersion}</div>
+              <div style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>
+                Original desktop Save Editor studio, PC save manager, and GTA VI launcher
               </div>
             </div>
           </div>
-          <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.65 }}>
+          <div style={{ fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.7 }}>
             <p style={{ marginBottom: 8 }}>
               <strong>Repository:</strong> github.com/ogk4cblol/Light-Launcher
             </p>
             <p style={{ marginBottom: 8 }}>
               <strong>Update API:</strong> {s.launcherUpdateServerUrl || 'https://srv1693341.hstgr.cloud'} (HTTPS + Ed25519 signature verification)
             </p>
-            <p style={{ color: 'var(--text-muted)' }}>
-              Upstream attribution &amp; licenses preserved in <code>THIRD_PARTY_LICENSES.md</code> and{' '}
-              <code>resources/save-garage/LICENSE</code> (GPL-3.0). Not affiliated with Rockstar Games or Take-Two Interactive.
+            <p style={{ color: 'var(--text-muted)', fontSize: 12.5 }}>
+              <strong>Open-Source Attribution &amp; Legal Notices:</strong> Save Editor features an original frontend interface built from scratch. Binary save parsing, format support, and checksum signing rely on the upstream open-source Python engine licensed under GPL-3.0 (see <code>THIRD_PARTY_LICENSES.md</code>, <code>resources/save-garage/LICENSE</code>, and <code>NOTICE</code>). Not affiliated with Rockstar Games or Take-Two Interactive.
             </p>
           </div>
         </div>
       )}
+
+      <ConfirmDialog
+        open={confirmAction !== null}
+        title={confirmAction === 'shader' ? 'Clear LarpCity Shader Cache?' : 'Reset All Settings to Defaults?'}
+        message={
+          confirmAction === 'shader'
+            ? 'The next game launch will rebuild shaders automatically. Your saves and mods will not be affected.'
+            : 'All launcher and interface preferences will revert to defaults. Your game files and saves will remain untouched.'
+        }
+        confirmLabel={confirmAction === 'shader' ? 'Clear Cache' : 'Reset Settings'}
+        danger
+        onConfirm={async () => {
+          const act = confirmAction;
+          setConfirmAction(null);
+          if (act === 'shader') {
+            await window.lightLauncher.clearShaderCache();
+            onToast('Cleared shader cache.');
+          } else if (act === 'reset') {
+            await window.lightLauncher.resetSettings();
+            onToast('Settings reset to defaults.');
+          }
+        }}
+        onCancel={() => setConfirmAction(null)}
+      />
     </div>
   );
 };

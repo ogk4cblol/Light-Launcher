@@ -17,6 +17,7 @@ import {
 } from '../../electron/services/types';
 import { MODAL_BACKDROP_VARIANTS, MODAL_CARD_VARIANTS } from '../lib/motion';
 import { ToggleSwitch } from './ToggleSwitch';
+import { CustomSelect } from './ui/CustomSelect';
 
 export const UpdateModal: React.FC<{
   plan: InstallPlan;
@@ -297,16 +298,22 @@ export const OnboardingWizard: React.FC<{
             <h2 style={{ fontSize: 20, fontWeight: 700, marginBottom: 10 }}>Console Preset & Optional Mods</h2>
             <div className="field" style={{ marginBottom: 16 }}>
               <label>Console Preset</label>
-              <select
-                className="select"
+              <CustomSelect
                 value={state.settings.consolePreset}
-                onChange={(e) =>
-                  window.lightLauncher.updateSettings({ consolePreset: e.target.value as 'series-x' | 'series-s' }).then(onRefresh)
+                onChange={(v) =>
+                  window.lightLauncher.updateSettings({ consolePreset: v as 'series-x' | 'series-s' }).then(onRefresh)
                 }
-              >
-                <option value="series-x">Xbox Series X {state.hardware.recommendedConsole === 'series-x' ? '(Recommended)' : ''}</option>
-                <option value="series-s">Xbox Series S {state.hardware.recommendedConsole === 'series-s' ? '(Recommended)' : ''}</option>
-              </select>
+                options={[
+                  {
+                    value: 'series-x',
+                    label: `Xbox Series X${state.hardware.recommendedConsole === 'series-x' ? ' (Recommended)' : ''}`
+                  },
+                  {
+                    value: 'series-s',
+                    label: `Xbox Series S${state.hardware.recommendedConsole === 'series-s' ? ' (Recommended)' : ''}`
+                  }
+                ]}
+              />
             </div>
             <div className="toggle-row" style={{ marginBottom: 18 }}>
               <div>

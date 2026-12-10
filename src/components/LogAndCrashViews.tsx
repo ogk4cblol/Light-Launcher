@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Copy, Download, FolderOpen, Trash2, AlertOctagon, ShieldCheck, Power, CheckCircle2, FileText } from 'lucide-react';
 import { CrashReport, LogEntry } from '../../electron/services/types';
 import { ToggleSwitch } from './ToggleSwitch';
+import { CustomSelect } from './ui/CustomSelect';
 
 export const LogView: React.FC<{ logs: LogEntry[]; onClear: () => void; onToast: (m: string) => void }> = ({
   logs,
@@ -70,16 +71,17 @@ export const LogView: React.FC<{ logs: LogEntry[]; onClear: () => void; onToast:
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
-          <select
-            className="select"
+          <CustomSelect
             value={levelFilter}
-            onChange={(e) => setLevelFilter(e.target.value as 'all' | 'info' | 'warn' | 'error')}
-          >
-            <option value="all">All levels</option>
-            <option value="info">Info</option>
-            <option value="warn">Warnings</option>
-            <option value="error">Errors</option>
-          </select>
+            onChange={(v) => setLevelFilter(v as 'all' | 'info' | 'warn' | 'error')}
+            options={[
+              { value: 'all', label: 'All levels' },
+              { value: 'info', label: 'Info' },
+              { value: 'warn', label: 'Warnings' },
+              { value: 'error', label: 'Errors' }
+            ]}
+            style={{ width: 150 }}
+          />
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, color: 'var(--text-secondary)' }}>
             <span>Auto-scroll</span>
             <ToggleSwitch checked={autoScroll} onChange={setAutoScroll} ariaLabel="Auto-scroll logs" />

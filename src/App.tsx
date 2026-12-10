@@ -10,21 +10,23 @@ import {
   LogEntry,
   NavTab
 } from '../electron/services/types';
-import { PAGE_VARIANTS, TOAST_VARIANTS } from './lib/motion';
+import { PAGE_VARIANTS } from './lib/motion';
 import { Sidebar } from './components/Sidebar';
 import { TopBar } from './components/TopBar';
 import { HomeView } from './components/HomeView';
 import { ModsView } from './components/ModsView';
 import { SavesView } from './components/SavesView';
-import { SaveGarageView } from './components/SaveGarageView';
+import { SaveEditorWorkspace } from './components/save-editor/SaveEditorWorkspace';
 import { SettingsView } from './components/SettingsView';
 import { CrashView, LogView } from './components/LogAndCrashViews';
 import { OnboardingWizard, UpdateModal, VersionsModal } from './components/Modals';
+import { ConfirmDialog } from './components/ui/ConfirmDialog';
+import { ToastCenter, ToastItem, ToastTone } from './components/ui/ToastCenter';
 
 export default function App() {
   const [state, setState] = useState<LauncherStateSnapshot | null>(null);
   const [activeTab, setActiveTab] = useState<NavTab>('play');
-  const [saveGarageVisited, setSaveGarageVisited] = useState(false);
+  const [saveEditorVisited, setSaveEditorVisited] = useState(false);
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [crashes, setCrashes] = useState<CrashReport[]>([]);
   const [splashUrl, setSplashUrl] = useState<string | null>(null);
@@ -38,12 +40,34 @@ export default function App() {
   const [showOnboarding, setShowOnboarding] = useState(false);
   const [isMaximized, setIsMaximized] = useState(false);
   const [parallax, setParallax] = useState({ x: 0, y: 0 });
-  const [toast, setToast] = useState<string | null>(null);
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [stopConfirmOpen, setStopConfirmOpen] = useState(false);
 
-  const showToast = useCallback((msg: string) => {
-    setToast(msg);
-    setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 4000);
+  const pushToast = useCallback((message: string, tone: ToastTone = 'info', title?: string) => {
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    setToasts((prev) => [...prev.slice(-4), { id, message, tone, title }]);
+    setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 4400);
   }, []);
+
+  const dismissToast = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  const showToast = useCallback(
+    (msg: string) => {
+      const lower = msg.toLowerCase();
+      const tone: ToastTone =
+        lower.includes('error') || lower.includes('failed')
+          ? 'error'
+          : lower.includes('saved') || lower.includes('updated') || lower.includes('created') || lower.includes('applied') || lower.includes('restored')
+            ? 'success'
+            : 'info';
+      pushToast(msg, tone);
+    },
+    [pushToast]
+  );
 
   const refreshState = useCallback(async () => {
     const snap = await window.lightLauncher.getState();
@@ -68,7 +92,7 @@ export default function App() {
     async (silent = false) => {
       const res = await window.lightLauncher.checkLarpUpdates();
       if (res.error) {
-        if (!silent) showToast(res.error);
+        if (!silent) pushToast(res.error, 'error', 'Update Check Failed');
         return;
       }
       if (res.plan && res.plan.resolvable) {
@@ -79,13 +103,13 @@ export default function App() {
           setPendingUpdate(res.plan);
           setShowUpdateModal(true);
         } else if (!silent) {
-          showToast('LarpCity is up to date.');
+          pushToast('LarpCity runtime is up to date.', 'success');
         }
       } else if (!silent) {
-        showToast(res.plan?.errorReason || 'No compatible binary releases currently published on GitHub.');
+        pushToast(res.plan?.errorReason || 'No compatible binary releases currently published on GitHub.', 'info');
       }
     },
-    [showToast]
+    [pushToast]
   );
 
   useEffect(() => {
@@ -142,9 +166,9 @@ export default function App() {
   if (!state) {
     return (
       <div className="app-shell" style={{ alignItems: 'center', justifyContent: 'center' }}>
-        <div style={{ textAlign: 'center', width: 220 }}>
-          <div style={{ fontSize: 16, fontWeight: 700, letterSpacing: '0.14em', marginBottom: 12 }}>
-            LIGHT LAUNCHER
+        <div style={{ textAlign: 'center', width: 240 }}>
+          <div style={{ fontSize: 15, fontWeight: 700, letterSpacing: '0.14em', marginBottom: 14 }}>
+            SAVE EDITOR
           </div>
           <div className="skeleton" style={{ height: 6, width: '100%' }} />
         </div>
@@ -178,7 +202,7 @@ export default function App() {
         await window.lightLauncher.openPath(`${state.settings.larpDir}\\options.ini`);
       }
     } catch (e) {
-      showToast(e instanceof Error ? e.message : String(e));
+      pushToast(e instanceof Error ? e.message : String(e), 'error');
     }
   };
 
@@ -199,14 +223,14 @@ export default function App() {
     try {
       await window.lightLauncher.launchGame(false);
     } catch (e) {
-      showToast(e instanceof Error ? e.message : String(e));
+      pushToast(e instanceof Error ? e.message : String(e), 'error');
     }
   };
 
   const handleSelectConsole = async (preset: ConsolePreset) => {
     if (preset === state.settings.consolePreset) return;
     await updateSettings({ consolePreset: preset });
-    showToast(`Switched console preset to ${preset === 'series-s' ? 'Xbox Series S' : 'Xbox Series X'}.`);
+    pushToast(`Switched console preset to ${preset === 'series-s' ? 'Xbox Series S' : 'Xbox Series X'}.`, 'success');
   };
 
   const handleMouseMove = (e: React.MouseEvent<HTMLElement>) => {
@@ -219,11 +243,11 @@ export default function App() {
 
   return (
     <MotionConfig reducedMotion={state.settings.reducedMotion ? 'always' : 'user'}>
-      <div className={`app-shell ${isMaximized ? 'maximized' : ''}`}>
+      <div className={`app-shell ${isMaximized ? 'maximized' : ''} ${activeTab === 'save-garage' ? 'studio-active' : ''}`}>
         <Sidebar
           state={state}
           iconDataUrl={iconUrl}
-          collapsed={state.settings.sidebarCollapsed}
+          collapsed={state.settings.sidebarCollapsed || activeTab === 'save-garage'}
           onToggleCollapse={() => updateSettings({ sidebarCollapsed: !state.settings.sidebarCollapsed })}
           onSelectLibrary={() => setActiveTab('play')}
           onShortcut={(k) => handleShortcut(k)}
@@ -235,12 +259,16 @@ export default function App() {
               className={`hero-bg ${activeTab !== 'play' ? 'dimmed' : ''}`}
               initial={{ opacity: 0, scale: 1.04 }}
               animate={{
-                opacity: 1,
+                opacity: activeTab === 'save-garage' ? 0.14 : 1,
                 scale: activeTab === 'play' ? 1.02 : 1.06,
                 x: activeTab === 'play' ? parallax.x : 0,
                 y: activeTab === 'play' ? parallax.y : 0
               }}
-              transition={{ opacity: { duration: 0.5 }, x: { type: 'tween', ease: 'easeOut', duration: 0.35 }, y: { type: 'tween', ease: 'easeOut', duration: 0.35 } }}
+              transition={{
+                opacity: { duration: 0.4 },
+                x: { type: 'tween', ease: 'easeOut', duration: 0.35 },
+                y: { type: 'tween', ease: 'easeOut', duration: 0.35 }
+              }}
               style={splashUrl ? { backgroundImage: `url("${splashUrl}")` } : undefined}
             />
           </div>
@@ -249,7 +277,7 @@ export default function App() {
           <TopBar
             activeTab={activeTab}
             onSelectTab={(tab) => {
-              if (tab === 'save-garage') setSaveGarageVisited(true);
+              if (tab === 'save-garage') setSaveEditorVisited(true);
               setActiveTab(tab);
             }}
             hasUpdate={Boolean(pendingUpdate && pendingUpdate.resolvable)}
@@ -262,48 +290,32 @@ export default function App() {
 
           {!dismissedUpdateBanner &&
             (launcherUpdate?.status === 'update-available' || launcherUpdate?.status === 'ready-to-install') && (
-              <div
-                style={{
-                  margin: '4px 18px 2px',
-                  padding: '8px 14px',
-                  borderRadius: 10,
-                  background: 'linear-gradient(90deg, rgba(168, 85, 247, 0.2), rgba(56, 189, 248, 0.14))',
-                  border: '1px solid rgba(168, 85, 247, 0.42)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: 12,
-                  fontSize: 12.5,
-                  zIndex: 5
-                }}
-              >
+              <div className="se-update-banner">
                 <div>
-                  <strong>Light Launcher v{launcherUpdate.latestVersion}</strong> is available (you have v{state.appVersion}).
+                  <strong>Save Editor &amp; Light Launcher v{launcherUpdate.latestVersion}</strong> is available (installed v{state.appVersion}).
                   {launcherUpdate.status === 'ready-to-install' && ' Verified & ready to install.'}
                 </div>
                 <div style={{ display: 'flex', gap: 8 }}>
                   <button
-                    className="btn btn-primary"
-                    style={{ padding: '4px 11px', fontSize: 12 }}
+                    className="se-btn se-btn-primary se-btn-sm"
                     onClick={() => {
                       if (launcherUpdate.status === 'ready-to-install') {
                         window.lightLauncher
                           .launcherUpdaterInstall(false)
-                          .catch((e) => showToast(e instanceof Error ? e.message : String(e)));
+                          .catch((e) => pushToast(e instanceof Error ? e.message : String(e), 'error'));
                       } else {
                         setSettingsInitCat('updates');
                         setActiveTab('settings');
                         window.lightLauncher
                           .launcherUpdaterDownload()
-                          .catch((e) => showToast(e instanceof Error ? e.message : String(e)));
+                          .catch((e) => pushToast(e instanceof Error ? e.message : String(e), 'error'));
                       }
                     }}
                   >
                     {launcherUpdate.status === 'ready-to-install' ? 'Restart & Install' : 'Update Now'}
                   </button>
                   <button
-                    className="btn"
-                    style={{ padding: '4px 10px', fontSize: 12 }}
+                    className="se-btn se-btn-ghost se-btn-sm"
                     onClick={() => {
                       setSettingsInitCat('updates');
                       setActiveTab('settings');
@@ -311,21 +323,16 @@ export default function App() {
                   >
                     Details
                   </button>
-                  <button
-                    className="btn"
-                    style={{ padding: '4px 10px', fontSize: 12 }}
-                    onClick={() => setDismissedUpdateBanner(true)}
-                  >
+                  <button className="se-btn se-btn-ghost se-btn-sm" onClick={() => setDismissedUpdateBanner(true)}>
                     Later
                   </button>
                   <button
-                    className="btn"
-                    style={{ padding: '4px 10px', fontSize: 12 }}
+                    className="se-btn se-btn-ghost se-btn-sm"
                     onClick={async () => {
                       if (launcherUpdate.latestVersion) {
                         await window.lightLauncher.launcherUpdaterSkip(launcherUpdate.latestVersion);
                         setDismissedUpdateBanner(true);
-                        showToast(`Skipped v${launcherUpdate.latestVersion}.`);
+                        pushToast(`Skipped v${launcherUpdate.latestVersion}.`, 'info');
                       }
                     }}
                   >
@@ -355,28 +362,25 @@ export default function App() {
                     pendingUpdate={pendingUpdate}
                     onPrimaryAction={handlePrimaryAction}
                     onLaunchWithoutMods={() =>
-                      window.lightLauncher.launchGame(true).catch((e) => showToast(String(e)))
+                      window.lightLauncher.launchGame(true).catch((e) => pushToast(String(e), 'error'))
                     }
-                    onStopGame={() => {
-                      if (window.confirm('Stop GTA VI? Unsaved in-game progress will be lost.')) {
-                        window.lightLauncher.stopGame();
-                      }
-                    }}
+                    onStopGame={() => setStopConfirmOpen(true)}
                     onSelectConsole={handleSelectConsole}
                     onOpenShortcut={(k) => handleShortcut(k)}
                     onVerify={async () => {
                       const res = await window.lightLauncher.verifyInstallation();
-                      showToast(
-                        `Game: ${res.game.valid ? 'OK' : 'Missing files'} · Runtime: ${res.runtime.valid ? 'OK' : 'Missing files'}`
+                      pushToast(
+                        `Game: ${res.game.valid ? 'OK' : 'Missing files'} · Runtime: ${res.runtime.valid ? 'OK' : 'Missing files'}`,
+                        res.game.valid && res.runtime.valid ? 'success' : 'warning'
                       );
                     }}
                     onCheckUpdates={() => checkUpdates(false)}
                     onBackupNow={async () => {
                       try {
                         await window.lightLauncher.backupSaves('manual-menu');
-                        showToast('Save backup created!');
+                        pushToast('Save backup created!', 'success');
                       } catch (e) {
-                        showToast(e instanceof Error ? e.message : String(e));
+                        pushToast(e instanceof Error ? e.message : String(e), 'error');
                       }
                     }}
                     onOpenVersionsModal={() => setShowVersionsModal(true)}
@@ -397,13 +401,12 @@ export default function App() {
                     state={state}
                     onToast={showToast}
                     onOpenSaveGarage={() => {
-                      setSaveGarageVisited(true);
+                      setSaveEditorVisited(true);
                       setActiveTab('save-garage');
                     }}
                   />
                 </motion.div>
               )}
-
 
               {activeTab === 'settings' && (
                 <motion.div key="settings" variants={PAGE_VARIANTS} initial="initial" animate="animate" exit="exit">
@@ -437,11 +440,14 @@ export default function App() {
                     crashes={crashes}
                     onVerify={async () => {
                       const res = await window.lightLauncher.verifyInstallation();
-                      showToast(`Game: ${res.game.valid ? 'OK' : 'Missing'} · Runtime: ${res.runtime.valid ? 'OK' : 'Missing'}`);
+                      pushToast(
+                        `Game: ${res.game.valid ? 'OK' : 'Missing'} · Runtime: ${res.runtime.valid ? 'OK' : 'Missing'}`,
+                        res.game.valid && res.runtime.valid ? 'success' : 'warning'
+                      );
                     }}
                     onDisableMenyoo={async () => {
                       await window.lightLauncher.setMenyooEnabled(false);
-                      showToast('Menyoo DX12 temporarily disabled.');
+                      pushToast('Menyoo DX12 temporarily disabled.', 'info');
                       refreshState();
                     }}
                     onToast={showToast}
@@ -450,22 +456,16 @@ export default function App() {
               )}
             </AnimatePresence>
 
-            {/* Save Garage stays mounted once opened (hidden when another tab is shown), so its engine keeps
-                running and an edit in progress is not lost when the player checks another tab */}
-            {saveGarageVisited && (
+            {/* Keep native Save Editor Studio mounted once opened so staged edits & engine state persist across tabs */}
+            {saveEditorVisited && (
               <div
                 style={{
-                  display: activeTab === 'save-garage' ? 'block' : 'none',
+                  display: activeTab === 'save-garage' ? 'flex' : 'none',
                   width: '100%',
                   height: '100%'
                 }}
               >
-                <SaveGarageView
-                  state={state}
-                  onUpdateSettings={updateSettings}
-                  onToast={showToast}
-                  onGoToPlay={() => setActiveTab('play')}
-                />
+                <SaveEditorWorkspace onNotify={pushToast} />
               </div>
             )}
           </div>
@@ -492,10 +492,10 @@ export default function App() {
                 try {
                   await window.lightLauncher.installLarpPlan(pendingUpdate.targetVersion);
                   setPendingUpdate(null);
-                  showToast(`Updated LarpCity to ${pendingUpdate.targetVersion}!`);
+                  pushToast(`Updated LarpCity to ${pendingUpdate.targetVersion}!`, 'success');
                   refreshState();
                 } catch (e) {
-                  showToast(e instanceof Error ? e.message : String(e));
+                  pushToast(e instanceof Error ? e.message : String(e), 'error');
                 }
               }}
               onLater={() => setShowUpdateModal(false)}
@@ -520,19 +520,20 @@ export default function App() {
           )}
         </AnimatePresence>
 
-        <AnimatePresence>
-          {toast && (
-            <motion.div
-              className="toast"
-              variants={TOAST_VARIANTS}
-              initial="initial"
-              animate="animate"
-              exit="exit"
-            >
-              {toast}
-            </motion.div>
-          )}
-        </AnimatePresence>
+        <ConfirmDialog
+          open={stopConfirmOpen}
+          title="Stop Running GTA VI Session?"
+          message="Unsaved in-game progress will be lost if you force-close the game process."
+          confirmLabel="Stop GTA VI"
+          danger
+          onConfirm={() => {
+            setStopConfirmOpen(false);
+            window.lightLauncher.stopGame();
+          }}
+          onCancel={() => setStopConfirmOpen(false)}
+        />
+
+        <ToastCenter toasts={toasts} onDismiss={dismissToast} />
       </div>
     </MotionConfig>
   );

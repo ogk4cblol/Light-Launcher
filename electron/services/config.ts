@@ -67,8 +67,8 @@ export function getDefaultSettings(appDataDir?: string): LauncherSettings {
     language: 'en',
     sidebarCollapsed: false,
     windowBounds: {
-      width: 1280,
-      height: 800
+      width: 1440,
+      height: 900
     }
   };
 }

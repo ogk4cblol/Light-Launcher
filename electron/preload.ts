@@ -56,7 +56,7 @@ const api = {
   renameBackup: (zipPath: string, newName: string) => ipcRenderer.invoke('saves:rename-backup', zipPath, newName),
   deleteSave: (containerPath: string) => ipcRenderer.invoke('saves:delete', containerPath),
 
-  // Save Garage (Embedded Editor + PC Save Bridge)
+  // Save Editor (Headless Save Engine + Native PC Save Bridge)
   saveGarageStatus: () => ipcRenderer.invoke('save-garage:status'),
   saveGarageStart: () => ipcRenderer.invoke('save-garage:start'),
   saveGarageStop: () => ipcRenderer.invoke('save-garage:stop'),
@@ -64,6 +64,11 @@ const api = {
   saveGarageInspectPc: () => ipcRenderer.invoke('save-garage:inspect-pc'),
   saveGarageLoadPc: (slot?: string) => ipcRenderer.invoke('save-garage:load-pc', slot),
   saveGarageApplyPc: (targetSlot?: string) => ipcRenderer.invoke('save-garage:apply-pc', targetSlot),
+  saveEditorApi: <T = unknown>(method: 'GET' | 'POST', endpoint: string, body?: unknown): Promise<{ statusCode: number; data: T }> =>
+    ipcRenderer.invoke('save-editor:api', method, endpoint, body),
+  saveEditorImportFile: (filePath?: string) => ipcRenderer.invoke('save-editor:import-file', filePath),
+  saveEditorExportFile: (target: 'pcport' | 'xbox' | 'ps5-file' | 'ps5-container', targetSlot?: string) =>
+    ipcRenderer.invoke('save-editor:export-file', target, targetSlot),
 
   // Menyoo & Mod Manager
   checkMenyooUpdate: () => ipcRenderer.invoke('mods:menyoo-check'),

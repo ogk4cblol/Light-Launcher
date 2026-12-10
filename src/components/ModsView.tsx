@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { LauncherStateSnapshot, ManagedMod } from '../../electron/services/types';
 import { EASE_SMOOTH } from '../lib/motion';
+import { CustomSelect } from './ui/CustomSelect';
 
 interface ModsViewProps {
   state: LauncherStateSnapshot;
@@ -193,21 +194,15 @@ export const ModsView: React.FC<ModsViewProps> = ({ state, onToast, onRefresh })
         {menyoo.installed && (
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <label style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>In-Game Open Hotkey:</label>
-            <select
-              className="select"
+            <CustomSelect
               value={openKey}
-              onChange={(e) => {
-                const k = e.target.value;
+              onChange={(k) => {
                 setOpenKey(k);
                 runAction(() => window.lightLauncher.setMenyooOpenKey(k), `Menyoo open key set to ${k}.`);
               }}
-            >
-              {['F4', 'F5', 'F6', 'F7', 'F8', 'F9', 'F10', 'Insert'].map((k) => (
-                <option key={k} value={k}>
-                  {k}
-                </option>
-              ))}
-            </select>
+              options={['F4', 'F5', 'F6', 'F7', 'F8', 'F9', 'F10', 'Insert'].map((k) => ({ value: k, label: k }))}
+              style={{ width: 120 }}
+            />
             {menyoo.hasChainedDll && (
               <span className="pill ok">Chaining original dxgi_chain.dll</span>
             )}
