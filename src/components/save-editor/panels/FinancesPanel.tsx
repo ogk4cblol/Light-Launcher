@@ -1,5 +1,5 @@
 import React from 'react';
-import { AlertTriangle, Banknote, Building2, Coins, PiggyBank, RotateCcw, Vault } from 'lucide-react';
+import { AlertTriangle, Banknote, Building2, Coins, Minus, PiggyBank, Plus, RotateCcw, Vault } from 'lucide-react';
 import { PillBadge } from '../../ui/StudioPrimitives';
 import { EngineSlotSummary, MoneyItem, PendingPatch } from '../types';
 
@@ -133,6 +133,11 @@ export const FinancesPanel: React.FC<FinancesPanelProps> = ({ slot, pending, onU
                           </div>
                         </div>
                         <div className="se-money-right">
+                          {staged && (
+                            <span className="se-orig-tag" title={`Original value in save: $${item.value.toLocaleString()}`}>
+                              Orig ${item.value.toLocaleString()}
+                            </span>
+                          )}
                           {delta !== 0 && (
                             <PillBadge tone={delta > 0 ? 'green' : 'amber'}>
                               {delta > 0 ? '+' : ''}
@@ -156,12 +161,37 @@ export const FinancesPanel: React.FC<FinancesPanelProps> = ({ slot, pending, onU
                         <div className="se-currency-input-wrap">
                           <span className="se-currency-prefix">$</span>
                           <input
-                            type="number"
+                            type="text"
+                            inputMode="numeric"
+                            pattern="[0-9]*"
                             className="se-currency-input"
-                            min={0}
-                            value={curVal}
-                            onChange={(e) => setAmount(item, Number(e.target.value) || 0, useStacks)}
+                            aria-label={`${char.name} ${meta.label}`}
+                            value={String(curVal)}
+                            onChange={(e) => {
+                              const digits = e.target.value.replace(/[^\d]/g, '');
+                              setAmount(item, digits ? Number(digits) : 0, useStacks);
+                            }}
                           />
+                          <div className="se-num-steppers">
+                            <button
+                              type="button"
+                              className="se-step-btn"
+                              aria-label="Decrease amount by $1,000"
+                              title="-$1,000"
+                              onClick={() => setAmount(item, curVal - 1000, useStacks)}
+                            >
+                              <Minus size={12} />
+                            </button>
+                            <button
+                              type="button"
+                              className="se-step-btn"
+                              aria-label="Increase amount by $1,000"
+                              title="+$1,000"
+                              onClick={() => setAmount(item, curVal + 1000, useStacks)}
+                            >
+                              <Plus size={12} />
+                            </button>
+                          </div>
                         </div>
                         <div className="se-preset-chips">
                           <button

@@ -7,7 +7,8 @@ export type EditorSection =
   | 'wardrobe'
   | 'completion'
   | 'trophies'
-  | 'inspector';
+  | 'inspector'
+  | 'backups';
 
 export type EditorSectionId = EditorSection;
 

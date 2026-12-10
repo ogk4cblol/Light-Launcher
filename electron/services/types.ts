@@ -385,6 +385,7 @@ export interface LauncherReleaseInfo {
   tag?: string;
   channel: 'stable' | 'beta';
   releaseNotes: string;
+  required?: boolean;
   publishedAt: string;
   installerFileName: string;
   installerUrl: string;

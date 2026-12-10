@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   AlertTriangle,
@@ -14,15 +15,18 @@ import {
   Eye,
   FolderOpen,
   FolderSearch,
+  Gamepad2,
   HardDrive,
   History,
   LayoutDashboard,
   Loader2,
+  Monitor,
   MoreHorizontal,
   Redo2,
   RefreshCw,
   RotateCcw,
   Save,
+  Search,
   Shirt,
   Sparkles,
   Target,
@@ -42,6 +46,7 @@ import { ContextMenu, ContextMenuItem } from '../ui/ContextMenu';
 import { CustomSelect } from '../ui/CustomSelect';
 import { PillBadge, SaveEditorMark } from '../ui/StudioPrimitives';
 import { ArsenalPanel } from './panels/ArsenalPanel';
+import { BackupsToolsPanel } from './panels/BackupsToolsPanel';
 import { CompletionPanel } from './panels/CompletionPanel';
 import { FinancesPanel } from './panels/FinancesPanel';
 import { GaragePanel } from './panels/GaragePanel';
@@ -77,20 +82,22 @@ interface NavDef {
   id: EditorSection;
   label: string;
   short: string;
+  keywords: string;
   icon: React.FC<{ size?: number }>;
   alwaysEnabled?: boolean;
 }
 
 const STUDIO_NAV: NavDef[] = [
-  { id: 'overview', label: 'Dashboard', short: 'Home', icon: LayoutDashboard, alwaysEnabled: true },
-  { id: 'finances', label: 'Finances & Bank', short: 'Money', icon: DollarSign },
-  { id: 'world', label: 'World & Stats', short: 'World', icon: Compass },
-  { id: 'arsenal', label: 'Arsenal & Ammo', short: 'Guns', icon: Crosshair },
-  { id: 'garage', label: 'Garage & Rides', short: 'Garage', icon: Car },
-  { id: 'wardrobe', label: 'Wardrobe & Style', short: 'Style', icon: Shirt },
-  { id: 'completion', label: '100% Checklist', short: '100%', icon: Target },
-  { id: 'trophies', label: 'Trophies & Awards', short: 'Trophy', icon: Trophy },
-  { id: 'inspector', label: 'Raw Inspector', short: 'Raw', icon: Code2 }
+  { id: 'overview', label: 'Dashboard', short: 'Home', keywords: 'overview summary mission character presets', icon: LayoutDashboard, alwaysEnabled: true },
+  { id: 'finances', label: 'Finances & Bank', short: 'Money', keywords: 'money cash bank savings stash lucia jason', icon: DollarSign },
+  { id: 'world', label: 'World & Stats', short: 'World', keywords: 'weather time wanted health armor map stats cheats', icon: Compass },
+  { id: 'arsenal', label: 'Arsenal & Ammo', short: 'Guns', keywords: 'weapons guns ammo attachments loadouts', icon: Crosshair },
+  { id: 'garage', label: 'Garage & Rides', short: 'Garage', keywords: 'vehicles cars bikes impound upgrades paint', icon: Car },
+  { id: 'wardrobe', label: 'Wardrobe & Style', short: 'Style', keywords: 'clothes outfits items accessories', icon: Shirt },
+  { id: 'completion', label: '100% Checklist', short: '100%', keywords: 'story missions collectibles progress checklist', icon: Target },
+  { id: 'trophies', label: 'Trophies & Awards', short: 'Trophy', keywords: 'achievements platinum awards', icon: Trophy },
+  { id: 'inspector', label: 'Raw Inspector', short: 'Raw', keywords: 'json hex binary sections advanced', icon: Code2 },
+  { id: 'backups', label: 'Backups & Tools', short: 'Backups', keywords: 'restore snapshot crash logs troubleshooting xbox ps5 formats', icon: History, alwaysEnabled: true }
 ];
 
 interface LoadedSaveContext {
@@ -346,6 +353,7 @@ export const SaveEditorWorkspace: React.FC<SaveEditorWorkspaceProps> = ({ onNoti
     return 'overview';
   });
 
+  const [navSearch, setNavSearch] = useState('');
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
     try {
       return localStorage.getItem('se.navCollapsed') === '1';
@@ -1079,8 +1087,34 @@ export const SaveEditorWorkspace: React.FC<SaveEditorWorkspaceProps> = ({ onNoti
           </button>
         </div>
 
+        {!sidebarCollapsed && (
+          <div className="se-rail-search">
+            <Search size={13} className="se-rail-search-ico" />
+            <input
+              type="text"
+              value={navSearch}
+              onChange={(e) => setNavSearch(e.target.value)}
+              placeholder="Filter sections..."
+              aria-label="Filter Save Editor sections"
+            />
+            {navSearch && (
+              <button type="button" className="se-rail-search-clear" onClick={() => setNavSearch('')} aria-label="Clear filter">
+                <X size={11} />
+              </button>
+            )}
+          </div>
+        )}
+
         <nav className="se-rail-nav" aria-label="Save Editor Sections">
-          {STUDIO_NAV.map((item) => {
+          {STUDIO_NAV.filter((item) => {
+            const q = navSearch.trim().toLowerCase();
+            if (!q) return true;
+            return (
+              item.label.toLowerCase().includes(q) ||
+              item.short.toLowerCase().includes(q) ||
+              item.keywords.includes(q)
+            );
+          }).map((item) => {
             const Icon = item.icon;
             const active = section === item.id;
             const disabled = !state?.loaded && !item.alwaysEnabled;
@@ -1135,6 +1169,41 @@ export const SaveEditorWorkspace: React.FC<SaveEditorWorkspaceProps> = ({ onNoti
         {/* Clean Sticky Top Toolbar */}
         <header className="se-command-bar">
           <div className="se-command-left">
+            {/* Persistent Platform Switcher (PC / Xbox / PS5) — Always Accessible */}
+            <div className="se-plat-switcher" role="group" aria-label="Save Editor Platform">
+              {(
+                [
+                  { id: 'pc', label: 'PC', icon: Monitor, filter: 'pcport' as PlatformFilter },
+                  { id: 'xbox', label: 'Xbox', icon: Gamepad2, filter: 'xbox' as PlatformFilter },
+                  { id: 'ps5', label: 'PS5', icon: Gamepad2, filter: 'ps5' as PlatformFilter }
+                ] as const
+              ).map((p) => {
+                const PIcon = p.icon;
+                const activePlat = loadedContext?.platform;
+                const isActive =
+                  p.id === 'pc'
+                    ? !activePlat || activePlat === 'pcport' || activePlat === 'jsav'
+                    : activePlat === p.id;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    className={`se-plat-tab ${isActive ? 'active' : ''}`}
+                    disabled={!engineReady || !!busyMessage}
+                    onClick={() => {
+                      handleSelectPlatformFilter(p.filter);
+                      refreshSources();
+                      setSourceModalOpen(true);
+                    }}
+                    title={`Switch to or import ${p.label} saves`}
+                  >
+                    <PIcon size={12} />
+                    <span>{p.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
             <button
               type="button"
               className="se-source-pill-btn"
@@ -1351,6 +1420,22 @@ export const SaveEditorWorkspace: React.FC<SaveEditorWorkspaceProps> = ({ onNoti
               <h2>Initializing Save Editor</h2>
               <p>Starting binary parser &amp; ASAV v2 verification engine...</p>
             </div>
+          ) : section === 'backups' ? (
+            <div className="se-page-inner">
+              <BackupsToolsPanel
+                backups={pcBackupList}
+                activeSaveDir={activeDirToOpen}
+                onRestoreBackup={handleRestoreBackup}
+                onRefreshBackups={() => {
+                  window.lightLauncher
+                    .listSaves()
+                    .then((res) => setPcBackupList(res.backups || []))
+                    .catch(() => {});
+                }}
+                onNotify={onNotify}
+                onRefreshLauncher={onRefreshLauncher}
+              />
+            </div>
           ) : !state?.loaded ? (
             <div className="se-page-inner se-welcome-browser">
               <div className="se-welcome-banner">
@@ -1533,130 +1618,140 @@ export const SaveEditorWorkspace: React.FC<SaveEditorWorkspaceProps> = ({ onNoti
         </AnimatePresence>
       </div>
 
-      {/* Save Source & Platform Browser Modal */}
-      <AnimatePresence>
-        {sourceModalOpen && (
-          <motion.div
-            className="se-modal-backdrop"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            onClick={() => setSourceModalOpen(false)}
-          >
-            <motion.div
-              className="se-modal se-modal-xl"
-              initial={{ opacity: 0, scale: 0.96, y: 8 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.96, y: 8 }}
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="se-modal-head">
-                <div>
-                  <h3>Save Sources &amp; Platforms</h3>
-                  <span className="se-muted">
-                    Select any detected LarpCity, Darner, or custom save directory, or import a PC Port, Xbox Series,
-                    PlayStation 5, or JSAV save file.
-                  </span>
-                </div>
-                <button type="button" className="se-icon-btn" onClick={() => setSourceModalOpen(false)}>
-                  <X size={16} />
-                </button>
-              </div>
-              <div style={{ padding: '16px 20px', overflowY: 'auto', maxHeight: '72vh' }}>
-                <SaveSourceBrowser
-                  sources={sources}
-                  selectedSourceId={selectedSourceId}
-                  platformFilter={platformFilter}
-                  loading={sourcesLoading}
-                  busy={!!busyMessage}
-                  onSelectSource={handleSelectSourceId}
-                  onSelectPlatformFilter={handleSelectPlatformFilter}
-                  onLoadDiscoveredSlot={handleLoadDiscoveredSlot}
-                  onImportExternal={(plat) => handleImportFile(undefined, plat)}
-                  onPickCustomDir={handlePickCustomDir}
-                  onRefreshSources={refreshSources}
-                  onOpenActiveDir={(dir) => window.lightLauncher.openPath(dir).catch((e) => onNotify(String(e), 'error'))}
-                />
-              </div>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      {/* Review Pending Changes Diff Modal */}
-      <AnimatePresence>
-        {reviewOpen && (
-          <motion.div
-            className="se-modal-backdrop"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            onClick={() => setReviewOpen(false)}
-          >
-            <motion.div
-              className="se-modal se-modal-wide"
-              initial={{ opacity: 0, scale: 0.96, y: 8 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.96, y: 8 }}
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="se-modal-head">
-                <div>
-                  <h3>Review Pending Changes ({pendingCount})</h3>
-                  <span className="se-muted">
-                    Inspect modified fields before committing to {activeSlot?.label || activeSlotFile}
-                  </span>
-                </div>
-                <button type="button" className="se-icon-btn" onClick={() => setReviewOpen(false)}>
-                  <X size={16} />
-                </button>
-              </div>
-
-              <div className="se-diff-list">
-                {pendingDiffs.length === 0 ? (
-                  <div className="se-empty-inline">
-                    <span>{pendingCount} staged modification(s) ready to commit.</span>
-                  </div>
-                ) : (
-                  pendingDiffs.map((entry) => (
-                    <div key={entry.id} className="se-diff-row">
-                      <div className="se-diff-meta">
-                        <PillBadge tone="muted">{entry.category}</PillBadge>
-                        <strong>{entry.label}</strong>
-                      </div>
-                      <div className="se-diff-vals">
-                        <span className="se-diff-from">{entry.from}</span>
-                        <span className="se-diff-arrow">→</span>
-                        <span className="se-diff-to">{entry.to}</span>
-                        <button
-                          type="button"
-                          className="se-icon-btn"
-                          title="Revert this change"
-                          onClick={() => updatePending(entry.revert)}
-                        >
-                          <RotateCcw size={13} />
-                        </button>
-                      </div>
+      {/* Save Source & Platform Browser Modal (Portal-rendered above all panels) */}
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <AnimatePresence>
+            {sourceModalOpen && (
+              <motion.div
+                className="se-modal-backdrop"
+                style={{ zIndex: 9550 }}
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                onClick={() => setSourceModalOpen(false)}
+              >
+                <motion.div
+                  className="se-modal se-modal-xl"
+                  initial={{ opacity: 0, scale: 0.96, y: 8 }}
+                  animate={{ opacity: 1, scale: 1, y: 0 }}
+                  exit={{ opacity: 0, scale: 0.96, y: 8 }}
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <div className="se-modal-head">
+                    <div>
+                      <h3>Save Sources &amp; Platforms</h3>
+                      <span className="se-muted">
+                        Select any detected LarpCity, Darner, or custom save directory, or import a PC Port, Xbox Series,
+                        PlayStation 5, or JSAV save file.
+                      </span>
                     </div>
-                  ))
-                )}
-              </div>
-
-              <div className="se-modal-foot">
-                <button type="button" className="se-btn se-btn-ghost" onClick={resetPending}>
-                  Discard All
-                </button>
-                <button type="button" className="se-btn se-btn-ghost" onClick={handleCommitPending}>
-                  <CheckCircle2 size={14} /> Commit to Buffer
-                </button>
-                <button type="button" className="se-btn se-btn-primary" onClick={handleApplyToPc}>
-                  <Save size={14} /> {loadedContext?.canDirectApply ? 'Commit & Apply' : 'Commit & Export'}
-                </button>
-              </div>
-            </motion.div>
-          </motion.div>
+                    <button type="button" className="se-icon-btn" onClick={() => setSourceModalOpen(false)}>
+                      <X size={16} />
+                    </button>
+                  </div>
+                  <div style={{ padding: '16px 20px', overflowY: 'auto', maxHeight: '72vh' }}>
+                    <SaveSourceBrowser
+                      sources={sources}
+                      selectedSourceId={selectedSourceId}
+                      platformFilter={platformFilter}
+                      loading={sourcesLoading}
+                      busy={!!busyMessage}
+                      onSelectSource={handleSelectSourceId}
+                      onSelectPlatformFilter={handleSelectPlatformFilter}
+                      onLoadDiscoveredSlot={handleLoadDiscoveredSlot}
+                      onImportExternal={(plat) => handleImportFile(undefined, plat)}
+                      onPickCustomDir={handlePickCustomDir}
+                      onRefreshSources={refreshSources}
+                      onOpenActiveDir={(dir) => window.lightLauncher.openPath(dir).catch((e) => onNotify(String(e), 'error'))}
+                    />
+                  </div>
+                </motion.div>
+              </motion.div>
+            )}
+          </AnimatePresence>,
+          document.body
         )}
-      </AnimatePresence>
+
+      {/* Review Pending Changes Diff Modal (Portal-rendered above all panels) */}
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <AnimatePresence>
+            {reviewOpen && (
+              <motion.div
+                className="se-modal-backdrop"
+                style={{ zIndex: 9560 }}
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                onClick={() => setReviewOpen(false)}
+              >
+                <motion.div
+                  className="se-modal se-modal-wide"
+                  initial={{ opacity: 0, scale: 0.96, y: 8 }}
+                  animate={{ opacity: 1, scale: 1, y: 0 }}
+                  exit={{ opacity: 0, scale: 0.96, y: 8 }}
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <div className="se-modal-head">
+                    <div>
+                      <h3>Review Pending Changes ({pendingCount})</h3>
+                      <span className="se-muted">
+                        Inspect modified fields before committing to {activeSlot?.label || activeSlotFile}
+                      </span>
+                    </div>
+                    <button type="button" className="se-icon-btn" onClick={() => setReviewOpen(false)}>
+                      <X size={16} />
+                    </button>
+                  </div>
+
+                  <div className="se-diff-list">
+                    {pendingDiffs.length === 0 ? (
+                      <div className="se-empty-inline">
+                        <span>{pendingCount} staged modification(s) ready to commit.</span>
+                      </div>
+                    ) : (
+                      pendingDiffs.map((entry) => (
+                        <div key={entry.id} className="se-diff-row">
+                          <div className="se-diff-meta">
+                            <PillBadge tone="muted">{entry.category}</PillBadge>
+                            <strong>{entry.label}</strong>
+                          </div>
+                          <div className="se-diff-vals">
+                            <span className="se-diff-from">{entry.from}</span>
+                            <span className="se-diff-arrow">→</span>
+                            <span className="se-diff-to">{entry.to}</span>
+                            <button
+                              type="button"
+                              className="se-icon-btn"
+                              title="Revert this change"
+                              onClick={() => updatePending(entry.revert)}
+                            >
+                              <RotateCcw size={13} />
+                            </button>
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+
+                  <div className="se-modal-foot">
+                    <button type="button" className="se-btn se-btn-ghost" onClick={resetPending}>
+                      Discard All
+                    </button>
+                    <button type="button" className="se-btn se-btn-ghost" onClick={handleCommitPending}>
+                      <CheckCircle2 size={14} /> Commit to Buffer
+                    </button>
+                    <button type="button" className="se-btn se-btn-primary" onClick={handleApplyToPc}>
+                      <Save size={14} /> {loadedContext?.canDirectApply ? 'Commit & Apply' : 'Commit & Export'}
+                    </button>
+                  </div>
+                </motion.div>
+              </motion.div>
+            )}
+          </AnimatePresence>,
+          document.body
+        )}
 
       {/* Custom Right-Click Context Menu */}
       <ContextMenu menu={contextMenu} onClose={() => setContextMenu(null)} />

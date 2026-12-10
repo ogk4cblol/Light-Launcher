@@ -44,10 +44,21 @@ export class MenyooManager {
   readOpenKey(larpDir: string): string {
     const cfgPath = path.join(this.getBinDir(larpDir), 'menyooStuff', 'menyooConfig.ini');
     if (!fs.existsSync(cfgPath)) return 'F7';
+    const vkToName: Record<string, string> = {
+      '45': 'Insert',
+      '115': 'F4',
+      '116': 'F5',
+      '117': 'F6',
+      '118': 'F7',
+      '119': 'F8',
+      '120': 'F9',
+      '121': 'F10'
+    };
     try {
       const content = fs.readFileSync(cfgPath, 'utf8');
       const m = content.match(/^\s*open_key\s*=\s*([^\r\n;#]+)/im);
-      return m ? m[1].trim() : 'F7';
+      const raw = m ? m[1].trim() : 'F7';
+      return vkToName[raw] || raw;
     } catch {
       return 'F7';
     }

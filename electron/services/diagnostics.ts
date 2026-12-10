@@ -209,6 +209,9 @@ export class DiagnosticsService {
       const rx = new RegExp(`\\\\Users\\\\${username.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'gi');
       out = out.replace(rx, '\\Users\\<REDACTED>');
     }
+    // Redact private update service hostnames and raw IPv4 addresses
+    out = out.replace(/https?:\/\/[a-z0-9.-]*hstgr\.cloud(?::\d+)?[^\s)"']*/gi, '<OFFICIAL_UPDATE_SERVICE>');
+    out = out.replace(/\b(?!(?:127\.0\.0\.1|0\.0\.0\.0)\b)(?:\d{1,3}\.){3}\d{1,3}\b/g, '<REDACTED_IP>');
     return out;
   }
 

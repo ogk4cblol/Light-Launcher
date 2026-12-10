@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   AlertTriangle,
@@ -176,6 +177,19 @@ export const RuntimeManagerPanel: React.FC<RuntimeManagerPanelProps> = ({
   const [notesModal, setNotesModal] = useState<{ title: string; version: string; body: string; url?: string } | null>(null);
   const [uninstallModal, setUninstallModal] = useState<UninstallModalState | null>(null);
 
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (uninstallModal) setUninstallModal(null);
+        else if (notesModal) setNotesModal(null);
+        else onClose();
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [open, uninstallModal, notesModal, onClose]);
+
   const activeDownloads = downloads.filter(
     (d) => d.status === 'downloading' || d.status === 'verifying' || d.status === 'extracting'
   );
@@ -217,21 +231,14 @@ export const RuntimeManagerPanel: React.FC<RuntimeManagerPanelProps> = ({
 
   const handleLarpInstall = (mode: 'install' | 'update' | 'repair') =>
     runAction(`larp-${mode}`, async () => {
-      if (inspection?.larp.plan.resolvable) {
-        const m = await window.lightLauncher.installLarpPlan(inspection.larp.plan.targetVersion);
-        await onRefresh(true);
-        onNotify(
-          `LarpCity ${m.finalVersion} ${mode === 'repair' ? 'repaired' : mode === 'update' ? 'updated' : 'installed'} cleanly.`,
-          'success',
-          'LarpCity Ready'
-        );
-      } else {
-        const picked = await window.lightLauncher.pickFiles('Select LarpCity Release Package(s) (.zip)', ['zip']);
-        if (!picked || picked.length === 0) return;
-        const m = await window.lightLauncher.installLarpLocalZips(picked);
-        await onRefresh(true);
-        onNotify(`Installed LarpCity ${m.finalVersion} from local package(s).`, 'success', 'LarpCity Installed');
-      }
+      const targetTag = inspection?.larp.plan.resolvable ? inspection.larp.plan.targetVersion : undefined;
+      const m = await window.lightLauncher.installLarpPlan(targetTag);
+      await onRefresh(true);
+      onNotify(
+        `LarpCity ${m.finalVersion} ${mode === 'repair' ? 'repaired & reinstalled' : mode === 'update' ? 'updated' : 'installed'} cleanly from GitHub.`,
+        'success',
+        'LarpCity Ready'
+      );
     });
 
   const openUninstallPreview = (runtime: RuntimeId) =>
@@ -285,11 +292,14 @@ export const RuntimeManagerPanel: React.FC<RuntimeManagerPanelProps> = ({
   const darner = inspection?.darner;
   const larp = inspection?.larp;
 
-  return (
+  if (typeof document === 'undefined') return null;
+
+  return createPortal(
     <AnimatePresence>
       {open && (
         <motion.div
           className="modal-backdrop"
+          style={{ zIndex: 9500 }}
           variants={MODAL_BACKDROP_VARIANTS}
           initial="initial"
           animate="animate"
@@ -458,7 +468,7 @@ export const RuntimeManagerPanel: React.FC<RuntimeManagerPanelProps> = ({
                         onClick={() => handleLarpInstall(larp?.installed ? 'repair' : 'install')}
                       >
                         {busyAction?.startsWith('larp-') ? <Loader2 size={13} className="spin" /> : <Download size={13} />}
-                        {larp?.installed ? 'Repair LarpCity' : larp?.plan.resolvable ? 'Install LarpCity' : 'Install from ZIP'}
+                        {larp?.installed ? 'Repair from GitHub' : 'Install from GitHub'}
                       </button>
                     ) : larp.updateAvailable ? (
                       <button
@@ -478,8 +488,10 @@ export const RuntimeManagerPanel: React.FC<RuntimeManagerPanelProps> = ({
                         className="btn"
                         disabled={!!busyAction}
                         onClick={() => handleLarpInstall('repair')}
+                        title="Download and reinstall the latest verified LarpCity build from github.com/larpcity/larp"
                       >
-                        <Wrench size={13} /> Repair
+                        {busyAction === 'larp-repair' ? <Loader2 size={13} className="spin" /> : <Wrench size={13} />}
+                        Repair / Reinstall
                       </button>
                     )}
 
@@ -619,10 +631,10 @@ export const RuntimeManagerPanel: React.FC<RuntimeManagerPanelProps> = ({
                     </div>
                   )}
 
-                  {darner && darner.status.missingItems.length > 0 && (
+                  {darner && darner.status.installed && darner.status.missingItems.length > 0 && (
                     <div className="rt-notice warn">
                       <AlertTriangle size={14} />
-                      <span>{darner.status.missingItems.join(' · ')}</span>
+                      <span>Missing: {darner.status.missingItems.join(' · ')}</span>
                     </div>
                   )}
 
@@ -701,18 +713,36 @@ export const RuntimeManagerPanel: React.FC<RuntimeManagerPanelProps> = ({
                           className="btn"
                           disabled={!!busyAction}
                           onClick={() => handleDarnerDep('fsr')}
-                          title="Run official darner.exe get-fsr helper"
+                          title={
+                            darner.status.hasFsrDlls
+                              ? 'FSR DLLs already detected — click to refresh if needed'
+                              : 'Download optional FSR DLLs via darner.exe get-fsr'
+                          }
                         >
-                          <Sparkles size={13} /> {darner.status.hasFsrDlls ? 'Update FSR' : 'Get FSR'}
+                          {darner.status.hasFsrDlls ? (
+                            <CheckCircle2 size={13} color="#4ade80" />
+                          ) : (
+                            <Sparkles size={13} />
+                          )}
+                          {darner.status.hasFsrDlls ? 'FSR Installed' : 'Install FSR'}
                         </button>
                         <button
                           type="button"
                           className="btn"
                           disabled={!!busyAction}
                           onClick={() => handleDarnerDep('d3d12')}
-                          title="Run official darner.exe get-d3d12 helper"
+                          title={
+                            darner.status.hasD3d12Agility
+                              ? 'D3D12 Agility SDK already detected — click to refresh if needed'
+                              : 'Download optional D3D12 Agility SDK via darner.exe get-d3d12'
+                          }
                         >
-                          <FileArchive size={13} /> Get D3D12
+                          {darner.status.hasD3d12Agility ? (
+                            <CheckCircle2 size={13} color="#4ade80" />
+                          ) : (
+                            <FileArchive size={13} />
+                          )}
+                          {darner.status.hasD3d12Agility ? 'D3D12 Installed' : 'Install D3D12'}
                         </button>
                         <button
                           type="button"
@@ -866,6 +896,7 @@ export const RuntimeManagerPanel: React.FC<RuntimeManagerPanelProps> = ({
           </motion.div>
         </motion.div>
       )}
-    </AnimatePresence>
+    </AnimatePresence>,
+    document.body
   );
 };

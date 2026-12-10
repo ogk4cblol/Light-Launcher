@@ -364,7 +364,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <div>
                 <h2 className="panel-title">Light Launcher Updates</h2>
                 <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
-                  Signed Ed25519 updates via VPS API ({s.launcherUpdateServerUrl || 'https://srv1693341.hstgr.cloud'}) + GitHub Releases
+                  Ed25519 cryptographically signed updates via Official Light Launcher Update Service
                 </div>
               </div>
               <span
@@ -562,13 +562,24 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 />
               </div>
               <div className="field">
-                <label>Official Update API Endpoint (HTTPS)</label>
-                <input
-                  className="input"
-                  value={s.launcherUpdateServerUrl || 'https://srv1693341.hstgr.cloud'}
-                  onChange={(e) => onUpdate({ launcherUpdateServerUrl: e.target.value })}
-                  placeholder="https://srv1693341.hstgr.cloud"
-                />
+                <label>Update Security</label>
+                <div
+                  style={{
+                    height: 36,
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 7,
+                    padding: '0 12px',
+                    borderRadius: 8,
+                    background: 'rgba(34, 197, 94, 0.08)',
+                    border: '1px solid rgba(34, 197, 94, 0.24)',
+                    color: '#86efac',
+                    fontSize: 12.5,
+                    fontWeight: 600
+                  }}
+                >
+                  <ShieldCheck size={14} /> HTTPS + Ed25519 Signed Verification
+                </div>
               </div>
             </div>
 
@@ -746,7 +757,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <strong>Repository:</strong> github.com/ogk4cblol/Light-Launcher
             </p>
             <p style={{ marginBottom: 8 }}>
-              <strong>Update API:</strong> {s.launcherUpdateServerUrl || 'https://srv1693341.hstgr.cloud'} (HTTPS + Ed25519 signature verification)
+              <strong>Updates:</strong> Official Light Launcher Update Service (HTTPS + Ed25519 signature verification)
             </p>
             <p style={{ color: 'var(--text-muted)', fontSize: 12.5 }}>
               <strong>Open-Source Attribution &amp; Legal Notices:</strong> Save Editor features an original frontend interface built from scratch. Binary save parsing, format support, and checksum signing rely on the upstream open-source Python engine licensed under GPL-3.0 (see <code>THIRD_PARTY_LICENSES.md</code>, <code>resources/save-garage/LICENSE</code>, and <code>NOTICE</code>). Not affiliated with Rockstar Games or Take-Two Interactive.

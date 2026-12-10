@@ -175,25 +175,65 @@ export const WorldPanel: React.FC<WorldPanelProps> = ({ world, pending, onUpdate
           <div className="se-inline-fields">
             <label className="se-field-col">
               <span>Hour (0–23)</span>
-              <input
-                type="number"
-                className="se-input"
-                min={0}
-                max={23}
-                value={curHour}
-                onChange={(e) => setTime(Math.max(0, Math.min(23, Number(e.target.value) || 0)), curMin)}
-              />
+              <div className="se-stepper-field">
+                <button
+                  type="button"
+                  className="se-step-btn"
+                  aria-label="Previous hour"
+                  onClick={() => setTime((curHour + 23) % 24, curMin)}
+                >
+                  −
+                </button>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  className="se-stepper-input"
+                  value={String(curHour)}
+                  onChange={(e) => {
+                    const v = Number(e.target.value.replace(/[^\d]/g, '')) || 0;
+                    setTime(Math.max(0, Math.min(23, v)), curMin);
+                  }}
+                />
+                <button
+                  type="button"
+                  className="se-step-btn"
+                  aria-label="Next hour"
+                  onClick={() => setTime((curHour + 1) % 24, curMin)}
+                >
+                  +
+                </button>
+              </div>
             </label>
             <label className="se-field-col">
               <span>Minute (0–59)</span>
-              <input
-                type="number"
-                className="se-input"
-                min={0}
-                max={59}
-                value={curMin}
-                onChange={(e) => setTime(curHour, Math.max(0, Math.min(59, Number(e.target.value) || 0)))}
-              />
+              <div className="se-stepper-field">
+                <button
+                  type="button"
+                  className="se-step-btn"
+                  aria-label="Previous minute"
+                  onClick={() => setTime(curHour, (curMin + 59) % 60)}
+                >
+                  −
+                </button>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  className="se-stepper-input"
+                  value={String(curMin)}
+                  onChange={(e) => {
+                    const v = Number(e.target.value.replace(/[^\d]/g, '')) || 0;
+                    setTime(curHour, Math.max(0, Math.min(59, v)));
+                  }}
+                />
+                <button
+                  type="button"
+                  className="se-step-btn"
+                  aria-label="Next minute"
+                  onClick={() => setTime(curHour, (curMin + 1) % 60)}
+                >
+                  +
+                </button>
+              </div>
             </label>
           </div>
         </StudioCard>

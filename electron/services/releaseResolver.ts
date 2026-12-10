@@ -10,7 +10,13 @@ import {
 } from './types';
 
 const GITHUB_API_BASE = 'https://api.github.com';
-const USER_AGENT = 'Light-Launcher/1.0.0 (+https://github.com/larpcity/larp)';
+const USER_AGENT = 'Light-Launcher/1.5.0 (+https://github.com/ogk4cblol/Light-Launcher)';
+const RELEASE_CACHE_TTL_MS = 90_000;
+
+const releaseCache = new Map<
+  string,
+  { fetchedAt: number; releases: GitHubRelease[]; rateLimited: boolean; error: string | null }
+>();
 
 /**
  * Simple semver-aware comparator for LarpCity tags (e.g. v1.3.1-rc.3 vs v1.3.0 vs v1.2.4).
@@ -46,11 +52,15 @@ export function compareVersions(a: string, b: string): number {
   return va.prerelease.localeCompare(vb.prerelease, undefined, { numeric: true });
 }
 
-export function detectAssetGpuVendor(name: string): GpuVendor | 'any' {
-  const lower = name.toLowerCase();
-  if (lower.includes('nvidia') || lower.includes('nv-')) return 'nvidia';
-  if (lower.includes('amd') || lower.includes('radeon')) return 'amd';
-  if (lower.includes('intel') || lower.includes('arc')) return 'intel';
+export function detectAssetGpuVendor(
+  name: string,
+  releaseName = '',
+  releaseTag = ''
+): GpuVendor | 'any' {
+  const combined = `${name} ${releaseName} ${releaseTag}`.toLowerCase();
+  if (/\bamd\b|radeon|-amd-/.test(combined)) return 'amd';
+  if (/\bintel\b|\barc\b|-arc-/.test(combined)) return 'intel';
+  if (/nvidia|nv-/.test(combined)) return 'nvidia';
   return 'any';
 }
 
@@ -78,7 +88,6 @@ export function classifyAssetKind(assetName: string, releaseBody: string): Packa
     if (lower.includes('full') || lower.includes('complete') || lower.includes('bundle')) {
       return 'full';
     }
-    // Check release body hints when zip doesn't explicitly say FULL or UPDATE
     const bodyLower = (releaseBody || '').toLowerCase();
     if (
       bodyLower.includes('update only') ||
@@ -113,12 +122,19 @@ export function extractRequiredBaseVersion(releaseBody: string): string | null {
 }
 
 /**
- * Extracts published SHA-256 checksum for a given filename (or larp.exe) from release notes.
+ * Extracts published SHA-256 checksum for a given filename (or larp.exe) from release notes or GitHub asset digest.
  */
-export function extractSha256ForAsset(releaseBody: string, assetName: string): string | null {
+export function extractSha256ForAsset(
+  releaseBody: string,
+  assetName: string,
+  assetDigest?: string | null
+): string | null {
+  if (assetDigest) {
+    const dm = assetDigest.match(/^sha256:([a-fA-F0-9]{64})$/i);
+    if (dm) return dm[1].toLowerCase();
+  }
   if (!releaseBody) return null;
   const escaped = assetName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  // Match "<hash>  <filename>" or "<filename> ... <64-hex>" on the same line
   const rx1 = new RegExp(`([a-fA-F0-9]{64})\\s+\\*?${escaped}`, 'i');
   const rx2 = new RegExp(`${escaped}[^\\r\\n]{0,40}\\b([a-fA-F0-9]{64})\\b`, 'i');
   const m1 = releaseBody.match(rx1);
@@ -132,15 +148,27 @@ export function classifyReleases(releases: GitHubRelease[]): ClassifiedAsset[] {
   const results: ClassifiedAsset[] = [];
   for (const rel of releases) {
     if (rel.draft) continue;
+    const tagLower = (rel.tag_name || '').toLowerCase();
+    const titleLower = (rel.name || '').toLowerCase();
+    if (
+      tagLower.includes('linux') ||
+      tagLower.includes('macos') ||
+      titleLower.includes('linux') ||
+      titleLower.includes('proton') ||
+      titleLower.includes('macos')
+    ) {
+      continue;
+    }
+
     const reqBase = extractRequiredBaseVersion(rel.body || '');
     for (const asset of rel.assets || []) {
       const kind = classifyAssetKind(asset.name, rel.body || '');
       if (kind === 'source' || kind === 'unknown') continue;
-      // Only accept Windows builds
       const lower = asset.name.toLowerCase();
       if (lower.includes('linux') || lower.includes('macos') || lower.includes('darwin')) {
         continue;
       }
+      const rawDigest = (asset as GitHubAsset & { digest?: string }).digest || null;
       results.push({
         releaseTag: rel.tag_name,
         releaseName: rel.name || rel.tag_name,
@@ -150,9 +178,9 @@ export function classifyReleases(releases: GitHubRelease[]): ClassifiedAsset[] {
         htmlUrl: rel.html_url,
         asset,
         kind,
-        gpuVendor: detectAssetGpuVendor(asset.name),
+        gpuVendor: detectAssetGpuVendor(asset.name, rel.name || '', rel.tag_name || ''),
         requiredBaseVersion: reqBase,
-        expectedSha256: extractSha256ForAsset(rel.body || '', asset.name)
+        expectedSha256: extractSha256ForAsset(rel.body || '', asset.name, rawDigest)
       });
     }
   }
@@ -194,7 +222,7 @@ export function resolveInstallPlan(
       totalDownloadBytes: 0,
       warnings,
       errorReason:
-        'No binary releases are currently published on the upstream GitHub repository. You can import an existing LarpCity folder or install from local ZIP package(s).',
+        'No binary releases could be fetched from GitHub right now. Check your internet connection and click Check for Updates to retry.',
       releaseNotes: '',
       publishedAt: '',
       htmlUrl: ''
@@ -202,7 +230,7 @@ export function resolveInstallPlan(
   }
 
   const allClassified = classifyReleases(releases);
-  const channelFiltered = allClassified.filter((item) => {
+  let channelFiltered = allClassified.filter((item) => {
     if (targetVersion && item.releaseTag.toLowerCase() === targetVersion.toLowerCase()) {
       return true;
     }
@@ -210,7 +238,27 @@ export function resolveInstallPlan(
     return true;
   });
 
-  const gpuCompatible = channelFiltered.filter((item) => gpuMatches(item.gpuVendor, gpuVendor));
+  // If stable channel has no matching GPU build yet, fall back transparently to latest non-test pre-release with warning
+  let gpuCompatible = channelFiltered.filter((item) => gpuMatches(item.gpuVendor, gpuVendor));
+  if (gpuCompatible.length === 0 && channel === 'stable' && !targetVersion) {
+    const nonTestPre = allClassified.filter(
+      (item) =>
+        gpuMatches(item.gpuVendor, gpuVendor) &&
+        !/-test\d*\b/i.test(item.releaseTag) &&
+        !/test build,\s*not a release/i.test(item.releaseBody || '')
+    );
+    const preCompatible =
+      nonTestPre.length > 0
+        ? nonTestPre
+        : allClassified.filter((item) => gpuMatches(item.gpuVendor, gpuVendor));
+    if (preCompatible.length > 0) {
+      gpuCompatible = preCompatible;
+      warnings.push(
+        `No stable ${gpuVendor.toUpperCase()} release was found; resolved latest compatible pre-release build from GitHub.`
+      );
+    }
+  }
+
   if (gpuCompatible.length === 0) {
     return {
       resolvable: false,
@@ -221,7 +269,7 @@ export function resolveInstallPlan(
       steps: [],
       totalDownloadBytes: 0,
       warnings,
-      errorReason: `No compatible ${gpuVendor.toUpperCase()} Windows builds were found in the ${channel} channel. Try switching to the experimental channel or importing a local build.`,
+      errorReason: `No compatible ${gpuVendor.toUpperCase()} Windows builds were found in the ${channel} channel on GitHub.`,
       releaseNotes: '',
       publishedAt: '',
       htmlUrl: ''
@@ -349,7 +397,6 @@ export function resolveInstallPlan(
     steps.push(toStep(order++, chosenBase));
   }
 
-  // If target is a standalone exe, check if there is an intermediate UPDATE package between base and target
   if (targetAsset.kind === 'exe' && chosenBase) {
     const intermediateUpdates = allGpuCompatible
       .filter(
@@ -387,17 +434,111 @@ export function resolveInstallPlan(
 }
 
 /**
- * Fetches all releases from a GitHub repository with pagination and clear rate-limit error handling.
+ * Parses tags and titles from GitHub's zero-rate-limit releases.atom feed.
+ */
+function parseReleasesAtom(xml: string): Array<{ tag: string; title: string; updated: string }> {
+  const entries: Array<{ tag: string; title: string; updated: string }> = [];
+  const entryRx = /<entry>([\s\S]*?)<\/entry>/gi;
+  let m: RegExpExecArray | null;
+  while ((m = entryRx.exec(xml)) !== null) {
+    const block = m[1];
+    const linkMatch = block.match(/href="https:\/\/github\.com\/[^"]+\/releases\/tag\/([^"]+)"/i);
+    const titleMatch = block.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+    const updatedMatch = block.match(/<updated>([^<]+)<\/updated>/i);
+    if (linkMatch && linkMatch[1]) {
+      const tag = decodeURIComponent(linkMatch[1]);
+      entries.push({
+        tag,
+        title: (titleMatch?.[1] || tag).replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').trim(),
+        updated: updatedMatch?.[1] || new Date().toISOString()
+      });
+    }
+  }
+  return entries;
+}
+
+/**
+ * Fallback HTML asset resolver using GitHub's public expanded_assets fragment
+ * when REST API is rate-limited or omits releases from the list endpoint.
+ */
+async function fetchExpandedAssetsRelease(
+  repoSlug: string,
+  tag: string,
+  title: string,
+  updated: string
+): Promise<GitHubRelease | null> {
+  try {
+    const res = await fetch(
+      `https://github.com/${repoSlug}/releases/expanded_assets/${encodeURIComponent(tag)}`,
+      {
+        headers: { 'User-Agent': USER_AGENT, Accept: 'text/html' },
+        signal: AbortSignal.timeout(10_000)
+      }
+    );
+    if (!res.ok) return null;
+    const html = await res.text();
+    const escapedSlug = repoSlug.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const hrefRx = new RegExp(`href="(/${escapedSlug}/releases/download/[^"]+)"`, 'gi');
+    const assets: GitHubAsset[] = [];
+    const seen = new Set<string>();
+    let m: RegExpExecArray | null;
+    let fakeId = 1;
+    while ((m = hrefRx.exec(html)) !== null) {
+      const relHref = m[1];
+      const fullUrl = `https://github.com${relHref}`;
+      const name = decodeURIComponent(relHref.split('/').pop() || '');
+      if (!name || seen.has(name.toLowerCase())) continue;
+      seen.add(name.toLowerCase());
+      assets.push({
+        id: fakeId++,
+        name,
+        size: 0,
+        browser_download_url: fullUrl,
+        content_type: name.endsWith('.zip') ? 'application/zip' : 'application/octet-stream'
+      });
+    }
+    if (assets.length === 0) return null;
+    return {
+      id: Date.now() + Math.floor(Math.random() * 1000),
+      tag_name: tag,
+      name: title || tag,
+      body: '',
+      draft: false,
+      prerelease: /-(rc|alpha|beta|test|pre)/i.test(tag),
+      published_at: updated,
+      html_url: `https://github.com/${repoSlug}/releases/tag/${encodeURIComponent(tag)}`,
+      assets
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Fetches releases from a GitHub repository with:
+ * 1) 90s in-memory cache (avoids spamming GitHub API),
+ * 2) Standard /releases endpoint,
+ * 3) Automatic fallback to /releases/latest + releases.atom + /releases/tags/<tag>
+ *    (critical for repos like larpcity/larp where /releases returns [] while /latest & /tags/<tag> serve full assets),
+ * 4) Public expanded_assets HTML fallback if API rate-limited.
  */
 export async function fetchGitHubReleases(
   repoSlug: string,
-  maxPages = 5
+  maxPages = 5,
+  forceRefresh = false
 ): Promise<{ releases: GitHubRelease[]; rateLimited: boolean; error: string | null }> {
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repoSlug)) {
     return { releases: [], rateLimited: false, error: `Invalid GitHub repository slug: ${repoSlug}` };
   }
 
-  const all: GitHubRelease[] = [];
+  const cacheKey = repoSlug.toLowerCase();
+  const cached = releaseCache.get(cacheKey);
+  if (!forceRefresh && cached && Date.now() - cached.fetchedAt < RELEASE_CACHE_TTL_MS && cached.releases.length > 0) {
+    return { releases: cached.releases, rateLimited: cached.rateLimited, error: cached.error };
+  }
+
+  const byTag = new Map<string, GitHubRelease>();
+  let rateLimited = false;
   let nextUrl: string | null = `${GITHUB_API_BASE}/repos/${repoSlug}/releases?per_page=50`;
   let page = 0;
 
@@ -408,42 +549,123 @@ export async function fetchGitHubReleases(
         headers: {
           'User-Agent': USER_AGENT,
           Accept: 'application/vnd.github+json'
-        }
+        },
+        signal: AbortSignal.timeout(12_000)
       });
 
       if (res.status === 403 && res.headers.get('x-ratelimit-remaining') === '0') {
-        const reset = res.headers.get('x-ratelimit-reset');
-        const resetMsg = reset ? ` Resets at ${new Date(Number(reset) * 1000).toLocaleTimeString()}.` : '';
-        return {
-          releases: all,
-          rateLimited: true,
-          error: `GitHub API rate limit reached.${resetMsg}`
-        };
+        rateLimited = true;
+        break;
       }
 
       if (!res.ok) {
-        return {
-          releases: all,
-          rateLimited: false,
-          error: `GitHub API returned HTTP ${res.status} for ${repoSlug}.`
-        };
+        break;
       }
 
       const data = (await res.json()) as GitHubRelease[];
       if (Array.isArray(data)) {
-        all.push(...data);
+        for (const r of data) {
+          if (r?.tag_name) byTag.set(r.tag_name.toLowerCase(), r);
+        }
       }
 
-      // Parse Link header for pagination
       const linkHeader = res.headers.get('link') || '';
       const nextMatch = linkHeader.match(/<([^>]+)>;\s*rel="next"/);
       nextUrl = nextMatch ? nextMatch[1] : null;
     }
 
-    return { releases: all, rateLimited: false, error: null };
+    // Fallback discovery: /releases/latest + public releases.atom + /releases/tags/<tag>
+    // Essential when GitHub's /releases list endpoint returns [] or hits rate limits.
+    if (byTag.size === 0) {
+      // 1. Try /releases/latest
+      if (!rateLimited) {
+        try {
+          const latestRes = await fetch(`${GITHUB_API_BASE}/repos/${repoSlug}/releases/latest`, {
+            headers: { 'User-Agent': USER_AGENT, Accept: 'application/vnd.github+json' },
+            signal: AbortSignal.timeout(10_000)
+          });
+          if (latestRes.status === 403 && latestRes.headers.get('x-ratelimit-remaining') === '0') {
+            rateLimited = true;
+          } else if (latestRes.ok) {
+            const latest = (await latestRes.json()) as GitHubRelease;
+            if (latest?.tag_name) {
+              byTag.set(latest.tag_name.toLowerCase(), latest);
+            }
+          }
+        } catch {
+          // continue to atom feed
+        }
+      }
+
+      // 2. Fetch zero-rate-limit releases.atom feed to discover ALL recent Windows releases (including rc/AMD/Arc)
+      try {
+        const atomRes = await fetch(`https://github.com/${repoSlug}/releases.atom`, {
+          headers: { 'User-Agent': USER_AGENT, Accept: 'application/atom+xml,application/xml,text/xml' },
+          signal: AbortSignal.timeout(10_000)
+        });
+        if (atomRes.ok) {
+          const xml = await atomRes.text();
+          const atomEntries = parseReleasesAtom(xml)
+            .filter((e) => !/linux|macos|proton/i.test(`${e.tag} ${e.title}`))
+            .slice(0, 10);
+
+          await Promise.all(
+            atomEntries.map(async (entry) => {
+              const key = entry.tag.toLowerCase();
+              if (byTag.has(key)) return;
+
+              if (!rateLimited) {
+                try {
+                  const tagRes = await fetch(
+                    `${GITHUB_API_BASE}/repos/${repoSlug}/releases/tags/${encodeURIComponent(entry.tag)}`,
+                    {
+                      headers: { 'User-Agent': USER_AGENT, Accept: 'application/vnd.github+json' },
+                      signal: AbortSignal.timeout(10_000)
+                    }
+                  );
+                  if (tagRes.status === 403 && tagRes.headers.get('x-ratelimit-remaining') === '0') {
+                    rateLimited = true;
+                  } else if (tagRes.ok) {
+                    const rel = (await tagRes.json()) as GitHubRelease;
+                    if (rel?.tag_name) {
+                      byTag.set(key, rel);
+                      return;
+                    }
+                  }
+                } catch {
+                  // fall through to expanded_assets
+                }
+              }
+
+              // Public HTML expanded_assets fallback (works even if GitHub API is rate-limited!)
+              const expanded = await fetchExpandedAssetsRelease(repoSlug, entry.tag, entry.title, entry.updated);
+              if (expanded) {
+                byTag.set(key, expanded);
+              }
+            })
+          );
+        }
+      } catch {
+        // ignore atom errors if we already have /latest
+      }
+    }
+
+    const releases = Array.from(byTag.values()).sort((a, b) => compareVersions(b.tag_name, a.tag_name));
+    const result = {
+      releases,
+      rateLimited: rateLimited && releases.length === 0,
+      error:
+        releases.length === 0 && rateLimited
+          ? 'GitHub API rate limit reached. Please wait a few minutes and try again.'
+          : null
+    };
+    if (releases.length > 0) {
+      releaseCache.set(cacheKey, { fetchedAt: Date.now(), ...result });
+    }
+    return result;
   } catch (err) {
     return {
-      releases: all,
+      releases: Array.from(byTag.values()),
       rateLimited: false,
       error: `Network error contacting GitHub: ${err instanceof Error ? err.message : String(err)}`
     };
@@ -457,8 +679,7 @@ export interface GitHubTagInfo {
 }
 
 /**
- * Fetches recent repository tags as supplementary version metadata when upstream publishes tags
- * ahead of or separately from GitHub Release binary assets.
+ * Fetches recent repository tags as supplementary version metadata.
  */
 export async function fetchGitHubTags(
   repoSlug: string,
@@ -472,7 +693,8 @@ export async function fetchGitHubTags(
       headers: {
         'User-Agent': USER_AGENT,
         Accept: 'application/vnd.github+json'
-      }
+      },
+      signal: AbortSignal.timeout(10_000)
     });
     if (!res.ok) {
       return { tags: [], error: `GitHub tags API returned HTTP ${res.status}.` };

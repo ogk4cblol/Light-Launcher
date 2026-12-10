@@ -201,8 +201,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
           whileTap={{ scale: 0.96 }}
           onClick={onOpenRuntimeManager}
           title="Manage LarpCity & Darner Runtimes"
+          style={{ width: 'auto', padding: '0 14px', gap: 7, fontSize: 12.5, fontWeight: 600 }}
         >
-          <SlidersHorizontal size={16} />
+          <SlidersHorizontal size={15} />
+          <span>Runtimes</span>
         </motion.button>
 
         <motion.button
@@ -312,7 +314,16 @@ export const HomeView: React.FC<HomeViewProps> = ({
         <div className="console-box" ref={runtimeRef}>
           <button className="console-trigger" onClick={() => setRuntimeOpen((v) => !v)}>
             <div>
-              <span className="console-label">RUNTIME</span>
+              <span className="console-label" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <span>RUNTIME</span>
+                <span
+                  className={`ll-rt-dot ${
+                    !selectedInstalled ? 'missing' : !selectedValid || selectedOutdated ? 'warn' : 'ok'
+                  }`}
+                >
+                  {!selectedInstalled ? 'Missing' : !selectedValid ? 'Repair' : selectedOutdated ? 'Update' : 'Ready'}
+                </span>
+              </span>
               <span className="console-value">
                 {activeRuntime === 'darner' ? <DarnerIcon size={16} /> : <LarpIcon size={16} />}
                 <span>{activeRuntime === 'darner' ? 'Darner' : 'LarpCity'}</span>

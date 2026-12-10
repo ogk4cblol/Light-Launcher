@@ -1,11 +1,18 @@
 import React, { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { motion } from 'motion/react';
 import {
+  AlertTriangle,
+  ArrowRight,
   CheckCircle2,
   Cpu,
   Download,
+  ExternalLink,
   FolderOpen,
   Layers,
+  Loader2,
+  RefreshCw,
+  ShieldCheck,
   Sparkles,
   Trash2,
   X
@@ -13,11 +20,187 @@ import {
 import {
   InstallPlan,
   InstalledRuntimeVersion,
-  LauncherStateSnapshot
+  LauncherStateSnapshot,
+  LauncherUpdateState
 } from '../../electron/services/types';
 import { MODAL_BACKDROP_VARIANTS, MODAL_CARD_VARIANTS } from '../lib/motion';
 import { ToggleSwitch } from './ToggleSwitch';
 import { CustomSelect } from './ui/CustomSelect';
+
+function formatBytesMB(bytes: number): string {
+  if (!bytes || bytes <= 0) return '0 MB';
+  return `${(bytes / 1048576).toFixed(1)} MB`;
+}
+
+function formatSpeedShort(bps: number): string {
+  if (!bps || bps <= 0) return '';
+  if (bps < 1048576) return `${(bps / 1024).toFixed(0)} KB/s`;
+  return `${(bps / 1048576).toFixed(1)} MB/s`;
+}
+
+export const LauncherUpdateModal: React.FC<{
+  update: LauncherUpdateState;
+  onClose: () => void;
+  onDownload: () => void;
+  onInstall: () => void;
+  onRetry: () => void;
+  onSkip: () => void;
+}> = ({ update, onClose, onDownload, onInstall, onRetry, onSkip }) => {
+  const isRequired = Boolean(update.release?.required);
+  const isDownloading = update.status === 'downloading' || update.status === 'verifying';
+  const isReady = update.status === 'ready-to-install';
+  const isFailed = update.status === 'failed' || update.status === 'offline';
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isRequired && !isDownloading) onClose();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [isRequired, isDownloading, onClose]);
+
+  if (typeof document === 'undefined') return null;
+
+  return createPortal(
+    <motion.div
+      className="modal-backdrop"
+      style={{ zIndex: 9600 }}
+      variants={MODAL_BACKDROP_VARIANTS}
+      initial="initial"
+      animate="animate"
+      exit="exit"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget && !isRequired && !isDownloading) onClose();
+      }}
+    >
+      <motion.div className="modal-card ll-update-modal" variants={MODAL_CARD_VARIANTS}>
+        <div className="ll-update-modal-head">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <div className={`ll-update-ico ${isRequired ? 'required' : isFailed ? 'error' : ''}`}>
+              {isFailed ? <AlertTriangle size={18} /> : <Download size={18} />}
+            </div>
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <h2 style={{ fontSize: 17, fontWeight: 700, margin: 0 }}>
+                  {isFailed
+                    ? 'Update Error'
+                    : isReady
+                      ? 'Update Verified & Ready'
+                      : isRequired
+                        ? 'Required Launcher Update'
+                        : 'Light Launcher Update Available'}
+                </h2>
+                <span className={`pill ${isRequired ? 'err' : isReady ? 'ok' : ''}`}>
+                  {isRequired ? 'Required' : isReady ? 'Verified' : 'Optional'}
+                </span>
+              </div>
+              <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
+                Ed25519 cryptographically signed release · Official Light Launcher Service
+              </div>
+            </div>
+          </div>
+          {!isRequired && (
+            <button className="win-btn" onClick={onClose} aria-label="Close update dialog">
+              <X size={16} />
+            </button>
+          )}
+        </div>
+
+        <div className="ll-version-strip">
+          <div>
+            <span className="ll-ver-label">Installed</span>
+            <span className="ll-ver-val">v{update.currentVersion}</span>
+          </div>
+          <ArrowRight size={15} color="var(--text-muted)" />
+          <div>
+            <span className="ll-ver-label">Latest</span>
+            <span className="ll-ver-val accent">v{update.latestVersion || update.release?.version || '—'}</span>
+          </div>
+          {update.release?.sizeBytes ? (
+            <div style={{ marginLeft: 'auto', textAlign: 'right' }}>
+              <span className="ll-ver-label">Package Size</span>
+              <span className="ll-ver-val">{formatBytesMB(update.release.sizeBytes)}</span>
+            </div>
+          ) : null}
+        </div>
+
+        {isDownloading && update.download && (
+          <div className="ll-update-progress-card">
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12.5, fontWeight: 600, marginBottom: 6 }}>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <Loader2 size={13} className="spin" /> {update.download.stage || 'Downloading update...'}
+              </span>
+              <span>{update.download.percent.toFixed(0)}%</span>
+            </div>
+            <div className="progress-track">
+              <div className="progress-fill" style={{ width: `${Math.min(100, Math.max(2, update.download.percent))}%` }} />
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5, color: 'var(--text-muted)', marginTop: 6 }}>
+              <span>
+                {formatBytesMB(update.download.downloadedBytes)} / {formatBytesMB(update.download.totalBytes)}
+              </span>
+              <span>
+                {formatSpeedShort(update.download.speedBytesPerSec)}
+                {update.download.etaSeconds ? ` · ${Math.ceil(update.download.etaSeconds)}s left` : ''}
+              </span>
+            </div>
+          </div>
+        )}
+
+        {isFailed && (
+          <div className="rt-notice warn" style={{ marginBottom: 14 }}>
+            <AlertTriangle size={15} />
+            <span>{update.error || 'Could not reach the update service. Check your connection and retry.'}</span>
+          </div>
+        )}
+
+        {update.release?.releaseNotes && (
+          <div style={{ marginBottom: 16 }}>
+            <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.07em', textTransform: 'uppercase', color: 'var(--text-muted)', marginBottom: 6 }}>
+              What&apos;s New
+            </div>
+            <div className="log-box" style={{ height: 150, marginBottom: 0 }}>
+              {update.release.releaseNotes}
+            </div>
+          </div>
+        )}
+
+        <div className="btn-row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 11.5, color: '#86efac' }}>
+            <ShieldCheck size={14} /> SHA-256 + Ed25519 Signed
+          </div>
+          <div className="btn-row">
+            {!isRequired && !isDownloading && !isFailed && (
+              <>
+                <button className="btn" onClick={onSkip}>Skip Version</button>
+                <button className="btn" onClick={onClose}>Later</button>
+              </>
+            )}
+            {isFailed && (
+              <>
+                <button className="btn" onClick={onClose}>Dismiss</button>
+                <button className="btn btn-primary" onClick={onRetry}>
+                  <RefreshCw size={14} /> Retry Update
+                </button>
+              </>
+            )}
+            {!isFailed && !isDownloading && !isReady && (
+              <button className="btn btn-primary" onClick={onDownload}>
+                <Download size={14} /> Download &amp; Verify
+              </button>
+            )}
+            {isReady && (
+              <button className="btn btn-primary" onClick={onInstall}>
+                <Download size={14} /> Restart &amp; Install Now
+              </button>
+            )}
+          </div>
+        </div>
+      </motion.div>
+    </motion.div>,
+    document.body
+  );
+};
 
 export const UpdateModal: React.FC<{
   plan: InstallPlan;
@@ -26,40 +209,70 @@ export const UpdateModal: React.FC<{
   onLater: () => void;
   onSkip: () => void;
 }> = ({ plan, currentVersion, onUpdateNow, onLater, onSkip }) => {
-  return (
+  if (typeof document === 'undefined') return null;
+  return createPortal(
     <motion.div
       className="modal-backdrop"
+      style={{ zIndex: 9550 }}
       variants={MODAL_BACKDROP_VARIANTS}
       initial="initial"
       animate="animate"
       exit="exit"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onLater();
+      }}
     >
-      <motion.div className="modal-card" variants={MODAL_CARD_VARIANTS}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
-          <h2 style={{ fontSize: 18, fontWeight: 700 }}>LarpCity Update Available</h2>
-          <button className="win-btn" onClick={onLater}><X size={16} /></button>
+      <motion.div className="modal-card ll-update-modal" variants={MODAL_CARD_VARIANTS}>
+        <div className="ll-update-modal-head">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <div className="ll-update-ico">
+              <Download size={18} />
+            </div>
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <h2 style={{ fontSize: 17, fontWeight: 700, margin: 0 }}>LarpCity Runtime Update</h2>
+                <span className="pill">{plan.prerelease ? 'Pre-Release' : 'Stable'}</span>
+              </div>
+              <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
+                Direct GitHub release · github.com/larpcity/larp
+              </div>
+            </div>
+          </div>
+          <button className="win-btn" onClick={onLater} aria-label="Close"><X size={16} /></button>
         </div>
-        <div style={{ fontSize: 13, color: 'var(--text-secondary)', marginBottom: 12 }}>
-          Installed: <strong>{currentVersion || 'None'}</strong> → New:{' '}
-          <strong style={{ color: '#86efac' }}>{plan.targetVersion}</strong>{' '}
-          <span className="pill">{plan.prerelease ? 'Experimental' : 'Stable'}</span>
+
+        <div className="ll-version-strip">
+          <div>
+            <span className="ll-ver-label">Installed</span>
+            <span className="ll-ver-val">{currentVersion || 'None'}</span>
+          </div>
+          <ArrowRight size={15} color="var(--text-muted)" />
+          <div>
+            <span className="ll-ver-label">Latest GitHub</span>
+            <span className="ll-ver-val accent">{plan.targetVersion}</span>
+          </div>
+          <div style={{ marginLeft: 'auto', textAlign: 'right' }}>
+            <span className="ll-ver-label">Download</span>
+            <span className="ll-ver-val">{formatBytesMB(plan.totalDownloadBytes)}</span>
+          </div>
         </div>
+
         <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 12 }}>
-          Packages to apply ({plan.steps.length}): {plan.steps.map((s) => `${s.assetName} [${s.kind.toUpperCase()}]`).join(' → ')}
-          <br />
-          Estimated download: {(plan.totalDownloadBytes / 1048576).toFixed(1)} MB
+          Packages ({plan.steps.length}): {plan.steps.map((s) => `${s.assetName} [${s.kind.toUpperCase()}]`).join(' → ')}
         </div>
+
         {plan.releaseNotes && (
-          <div className="log-box" style={{ height: 160, marginBottom: 16 }}>
+          <div className="log-box" style={{ height: 150, marginBottom: 16 }}>
             {plan.releaseNotes}
           </div>
         )}
+
         <div className="btn-row" style={{ justifyContent: 'flex-end' }}>
-          <button className="btn" onClick={onSkip}>Skip This Version</button>
+          <button className="btn" onClick={onSkip}>Skip Version</button>
           <button className="btn" onClick={onLater}>Remind Me Later</button>
           {plan.htmlUrl && (
             <button className="btn" onClick={() => window.lightLauncher.openExternal(plan.htmlUrl)}>
-              View Release Notes
+              <ExternalLink size={13} /> GitHub Notes
             </button>
           )}
           <button className="btn btn-primary" onClick={onUpdateNow}>
@@ -67,7 +280,8 @@ export const UpdateModal: React.FC<{
           </button>
         </div>
       </motion.div>
-    </motion.div>
+    </motion.div>,
+    document.body
   );
 };
 
@@ -77,6 +291,7 @@ export const VersionsModal: React.FC<{
   onRefresh: () => void;
 }> = ({ onClose, onToast, onRefresh }) => {
   const [versions, setVersions] = useState<InstalledRuntimeVersion[]>([]);
+  const [installingGithub, setInstallingGithub] = useState(false);
 
   const load = async () => {
     const list = await window.lightLauncher.listInstalledVersions();
@@ -87,13 +302,19 @@ export const VersionsModal: React.FC<{
     load();
   }, []);
 
-  return (
+  if (typeof document === 'undefined') return null;
+
+  return createPortal(
     <motion.div
       className="modal-backdrop"
+      style={{ zIndex: 9550 }}
       variants={MODAL_BACKDROP_VARIANTS}
       initial="initial"
       animate="animate"
       exit="exit"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
       <motion.div className="modal-card" variants={MODAL_CARD_VARIANTS}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
@@ -156,27 +377,50 @@ export const VersionsModal: React.FC<{
         )}
 
         <div className="btn-row" style={{ marginTop: 14, justifyContent: 'space-between' }}>
-          <button
-            className="btn"
-            onClick={async () => {
-              const zips = await window.lightLauncher.pickFiles('Select LarpCity FULL / UPDATE ZIP(s)', ['zip']);
-              if (!zips || zips.length === 0) return;
-              try {
-                await window.lightLauncher.installLarpLocalZips(zips);
-                onToast('Installed LarpCity from local archive(s).');
-                onRefresh();
-                await load();
-              } catch (e) {
-                onToast(e instanceof Error ? e.message : String(e));
-              }
-            }}
-          >
-            <Download size={14} /> Install from Local ZIP(s)
-          </button>
-          <button className="btn btn-primary" onClick={onClose}>Done</button>
+          <div className="btn-row">
+            <button
+              className="btn btn-primary"
+              disabled={installingGithub}
+              onClick={async () => {
+                setInstallingGithub(true);
+                try {
+                  const m = await window.lightLauncher.installLarpPlan();
+                  onToast(`Installed LarpCity ${m.finalVersion} from GitHub.`);
+                  onRefresh();
+                  await load();
+                } catch (e) {
+                  onToast(e instanceof Error ? e.message : String(e));
+                } finally {
+                  setInstallingGithub(false);
+                }
+              }}
+            >
+              {installingGithub ? <Loader2 size={14} className="spin" /> : <Download size={14} />}
+              Install Latest from GitHub
+            </button>
+            <button
+              className="btn"
+              onClick={async () => {
+                const zips = await window.lightLauncher.pickFiles('Select LarpCity FULL / UPDATE ZIP(s)', ['zip']);
+                if (!zips || zips.length === 0) return;
+                try {
+                  await window.lightLauncher.installLarpLocalZips(zips);
+                  onToast('Installed LarpCity from local archive(s).');
+                  onRefresh();
+                  await load();
+                } catch (e) {
+                  onToast(e instanceof Error ? e.message : String(e));
+                }
+              }}
+            >
+              Local ZIP...
+            </button>
+          </div>
+          <button className="btn" onClick={onClose}>Done</button>
         </div>
       </motion.div>
-    </motion.div>
+    </motion.div>,
+    document.body
   );
 };
 
@@ -222,9 +466,12 @@ export const OnboardingWizard: React.FC<{
     }
   };
 
-  return (
+  if (typeof document === 'undefined') return null;
+
+  return createPortal(
     <motion.div
       className="modal-backdrop"
+      style={{ zIndex: 9550 }}
       variants={MODAL_BACKDROP_VARIANTS}
       initial="initial"
       animate="animate"
@@ -239,8 +486,8 @@ export const OnboardingWizard: React.FC<{
           <>
             <h2 style={{ fontSize: 22, fontWeight: 700, marginBottom: 10 }}>Welcome to Light Launcher</h2>
             <p style={{ fontSize: 13.5, color: 'var(--text-secondary)', lineHeight: 1.6, marginBottom: 16 }}>
-              Light Launcher configures LarpCity, validates your GTA VI files, manages real game saves, tracks playtime,
-              and installs Menyoo DX12 cleanly.
+              Light Launcher configures LarpCity &amp; Darner, validates your GTA VI files, manages real game saves,
+              tracks playtime, and installs Menyoo DX12 cleanly.
             </p>
             <div className="panel" style={{ marginBottom: 18 }}>
               <div className="panel-title" style={{ marginBottom: 8 }}><Cpu size={15} /> Detected Hardware</div>
@@ -259,7 +506,7 @@ export const OnboardingWizard: React.FC<{
 
         {step === 2 && (
           <>
-            <h2 style={{ fontSize: 20, fontWeight: 700, marginBottom: 10 }}>Locate Game & LarpCity Runtime</h2>
+            <h2 style={{ fontSize: 20, fontWeight: 700, marginBottom: 10 }}>Locate Game &amp; LarpCity Runtime</h2>
             <div className="field" style={{ marginBottom: 14 }}>
               <label>GTA VI Game Directory (game_scarlett_master.exe)</label>
               <div className="path-row">
@@ -276,13 +523,13 @@ export const OnboardingWizard: React.FC<{
             <div className="field" style={{ marginBottom: 18 }}>
               <label>LarpCity Runtime Folder</label>
               <div className="path-row">
-                <input className="input" value={state.settings.larpDir} readOnly placeholder="Import existing Larp folder or install ZIP" />
+                <input className="input" value={state.settings.larpDir} readOnly placeholder="Select existing LarpCity folder or install from GitHub" />
                 <button className="btn" onClick={pickLarp}><FolderOpen size={14} /> Import Folder</button>
               </div>
               <div style={{ fontSize: 12, color: state.runtimeValid ? '#86efac' : '#fde68a' }}>
                 {state.runtimeValid
                   ? `LarpCity ${state.runtimeVersion || ''} verified and ready.`
-                  : 'Select an existing Larp folder or install from GitHub / Local ZIPs in Settings.'}
+                  : 'Select an existing folder or install directly from GitHub in the main Runtime Manager.'}
               </div>
             </div>
 
@@ -295,7 +542,7 @@ export const OnboardingWizard: React.FC<{
 
         {step === 3 && (
           <>
-            <h2 style={{ fontSize: 20, fontWeight: 700, marginBottom: 10 }}>Console Preset & Optional Mods</h2>
+            <h2 style={{ fontSize: 20, fontWeight: 700, marginBottom: 10 }}>Console Preset &amp; Optional Mods</h2>
             <div className="field" style={{ marginBottom: 16 }}>
               <label>Console Preset</label>
               <CustomSelect
@@ -323,7 +570,7 @@ export const OnboardingWizard: React.FC<{
                 <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
                   {state.menyoo.installed
                     ? `Already installed (${state.menyoo.installedVersion}).`
-                    : 'Downloads the latest official Menyoo DX12 release into Larp\\bin.'}
+                    : 'Downloads the latest official Menyoo DX12 release into LarpCity\\bin.'}
                 </div>
               </div>
               <ToggleSwitch
@@ -358,6 +605,7 @@ export const OnboardingWizard: React.FC<{
           </>
         )}
       </motion.div>
-    </motion.div>
+    </motion.div>,
+    document.body
   );
 };

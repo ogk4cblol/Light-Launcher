@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.5.0] - 2026-12-09
+
+### Fixed & Upgraded
+- **Direct GitHub LarpCity Release Resolution (`github.com/larpcity/larp`)**: Fixed LarpCity falling back to manual ZIP prompts by adding a 3-tier resilient release discovery pipeline (`/releases`, `/releases/latest`, `releases.atom`, `/releases/tags/<tag>`, and `expanded_assets` HTML fallback) with 90-second response caching, automatic GPU vendor matching (NVIDIA / AMD / Intel Arc), Linux filtering, and native SHA-256 digest extraction. Install, Update, and Repair/Reinstall now pull directly from GitHub.
+- **`@larpc` Local Folder Priority**: Prioritized `Downloads\larpc` for automatic LarpCity detection and startup migration from legacy `Downloads\Larp`.
+- **Portal-Rendered Dropdowns, Modals & Toasts (Zero Z-Index Clipping)**: Rebuilt `CustomSelect`, `ConfirmDialog`, `RuntimeManagerPanel`, `LauncherUpdateModal`, `UpdateModal`, `VersionsModal`, `OnboardingWizard`, Save Editor modals, and `ToastCenter` using React Portals into `document.body` (`z-index: 9500–9999`) so dropdowns and popups can never disappear underneath sibling glass panels.
+- **Redesigned Update System**: Added `LauncherUpdateModal` with clear **Required vs Optional** badges, Installed → Latest version strip, changelog viewer, live download progress bar (%, MB/MB, speed, ETA, Ed25519 + SHA-256 verification), error retry button, and toast deduplication.
+- **Privacy & Infrastructure Scrub**: Removed all exposed private update hostnames (`hstgr.cloud`) from Settings UI, renderer IPC state, error messages, toast notifications, and exported crash diagnostics.
+- **Menyoo Hotkey Normalization**: Mapped Windows VK codes (`115–121` → `F4–F10`, `45` → `Insert`) so `open_key = 118` cleanly displays `F7` instead of "Select an option...".
+- **Save Editor Overhaul & Platform Switcher**: Added persistent **`PC` · `Xbox` · `PS5`** platform switcher tabs directly in the Save Editor toolbar, sidebar quick-search filter, dedicated **Backups & Tools** section (backup restore + crash log cleanup + platform compatibility matrix), custom dark `-`/`+` numeric steppers with zero native white spinbox arrows or double focus borders, and sleek arrow-free WebKit scrollbars.
+- **Debloating & Startup Branding**: Removed dead iframe header hooks & unused CSP `frame-src`, added instant-frame `LIGHT LAUNCHER` boot splash in `index.html`, and preserved crisp runtime status indicators (`Ready` / `Update` / `Repair` / `Missing`) right on the main `PLAY` page.
+
 ## [1.4.0] - 2026-12-09
 
 ### Added

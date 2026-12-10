@@ -73,6 +73,12 @@ function sha256File(filePath: string): Promise<string> {
   });
 }
 
+export function redactPrivateHost(text: string): string {
+  return String(text || '')
+    .replace(/https?:\/\/[a-z0-9.-]*hstgr\.cloud(?::\d+)?[^\s)"']*/gi, 'Official Update Service')
+    .replace(/\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\b/g, '[redacted-host]');
+}
+
 export class LauncherUpdater {
   private state: LauncherUpdateState;
   private abortController: AbortController | null = null;
@@ -107,7 +113,18 @@ export class LauncherUpdater {
   }
 
   getState(): LauncherUpdateState {
-    return { ...this.state, download: this.state.download ? { ...this.state.download } : null };
+    const safeRelease = this.state.release
+      ? {
+          ...this.state.release,
+          installerUrl: redactPrivateHost(this.state.release.installerUrl)
+        }
+      : null;
+    return {
+      ...this.state,
+      serverUrl: 'Official Light Launcher Update Service',
+      release: safeRelease,
+      download: this.state.download ? { ...this.state.download } : null
+    };
   }
 
   private emit(patch: Partial<LauncherUpdateState>) {
@@ -183,26 +200,27 @@ export class LauncherUpdater {
         return this.getState();
       }
 
-      const isSkipped = Array.isArray(opts.skippedVersions) && opts.skippedVersions.includes(rel.version);
-      this.onLog(`Verified Light Launcher update v${rel.version} (${rel.channel}) available.`);
+      const isRequired = Boolean(rel.required) || /\[required\]|required update/i.test(rel.releaseNotes || '');
+      const isSkipped = !isRequired && Array.isArray(opts.skippedVersions) && opts.skippedVersions.includes(rel.version);
+      this.onLog(`Verified Light Launcher update v${rel.version} (${rel.channel}${isRequired ? ', required' : ''}) available.`);
       this.emit({
         status: isSkipped ? 'up-to-date' : 'update-available',
         serverOnline: true,
         lastCheckedAt: now,
         latestVersion: rel.version,
-        release: rel,
+        release: { ...rel, required: isRequired },
         error: null
       });
       return this.getState();
     } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
+      const msg = redactPrivateHost(e instanceof Error ? e.message : String(e));
       const offline = /ENOTFOUND|ECONNREFUSED|ETIMEDOUT|fetch failed|network|abort/i.test(msg);
       this.onLog(`Update check failed: ${msg}`, 'warn');
       this.emit({
         status: offline ? 'offline' : 'failed',
         serverOnline: false,
         lastCheckedAt: new Date().toISOString(),
-        error: offline ? 'Update server is currently unreachable. Your local app remains unaffected.' : msg
+        error: offline ? 'Update service is currently unreachable. Your local app remains unaffected.' : msg
       });
       return this.getState();
     }
@@ -400,7 +418,7 @@ export class LauncherUpdater {
       } catch (e) {
         lastErr = e;
         if (this.abortController?.signal.aborted) break;
-        this.onLog(`Update download attempt ${attempt} failed: ${String(e)}`, 'warn');
+        this.onLog(`Update download attempt ${attempt} failed: ${redactPrivateHost(String(e))}`, 'warn');
         await new Promise((r) => setTimeout(r, 1000));
       }
     }
@@ -414,7 +432,7 @@ export class LauncherUpdater {
 
     if (lastErr) {
       if (fs.existsSync(partPath)) fs.unlinkSync(partPath);
-      const msg = lastErr instanceof Error ? lastErr.message : String(lastErr);
+      const msg = redactPrivateHost(lastErr instanceof Error ? lastErr.message : String(lastErr));
       this.emit({ status: 'failed', download: null, error: `Download failed: ${msg}` });
       return this.getState();
     }

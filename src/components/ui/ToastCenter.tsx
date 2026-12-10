@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import { AlertTriangle, CheckCircle2, Info, X, XCircle } from 'lucide-react';
 
@@ -33,6 +34,7 @@ export function sanitizeNotificationText(input: unknown, fallback = ''): string 
   if (input === null || input === undefined) return fallback;
   let str = typeof input === 'string' ? input : input instanceof Error ? input.message : String(input);
   str = str
+    .replace(/https?:\/\/[a-z0-9.-]*hstgr\.cloud(?::\d+)?[^\s)"']*/gi, 'Official Update Service')
     .replace(/\bundefined\b/gi, '')
     .replace(/\bNaN\b/g, '')
     .replace(/\[object Object\]/g, '')
@@ -130,9 +132,11 @@ interface ToastCenterProps {
 }
 
 export const ToastCenter: React.FC<ToastCenterProps> = ({ toasts, onDismiss, elevated }) => {
-  return (
+  if (typeof document === 'undefined') return null;
+  return createPortal(
     <div
       className={`se-toast-stack ${elevated ? 'is-elevated' : ''}`}
+      style={{ zIndex: 9950 }}
       role="region"
       aria-label="Notifications"
     >
@@ -141,6 +145,7 @@ export const ToastCenter: React.FC<ToastCenterProps> = ({ toasts, onDismiss, ele
           <ToastCard key={t.id} toast={t} onDismiss={onDismiss} />
         ))}
       </AnimatePresence>
-    </div>
+    </div>,
+    document.body
   );
 };

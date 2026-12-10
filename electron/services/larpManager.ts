@@ -87,12 +87,17 @@ export function detectLarpInstallations(configuredLarpDir?: string): string[] {
   const localAppData = process.env.LOCALAPPDATA || path.join(home, 'AppData', 'Local');
 
   const candidates = [
+    path.join(home, 'Downloads', 'larpc'),
     configuredLarpDir,
     path.join(home, 'Downloads', 'Larp'),
     path.join(home, 'Downloads', 'LarpCity'),
+    path.join(home, 'Desktop', 'larpc'),
     path.join(home, 'Desktop', 'Larp'),
+    path.join(home, 'Games', 'larpc'),
     path.join(home, 'Games', 'Larp'),
+    path.join(localAppData, 'larpc'),
     path.join(localAppData, 'Larp'),
+    'C:\\larpc',
     'C:\\Larp',
     'C:\\Games\\Larp',
     'D:\\Larp',

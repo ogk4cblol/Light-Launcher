@@ -1,5 +1,6 @@
-import { app, BrowserWindow, dialog, ipcMain, session, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { execFile } from 'child_process';
 import { ConfigManager, readLarpOptionsIni, writeLarpGameDirTxt, writeLarpOptionsIni } from './services/config';
@@ -1140,33 +1141,26 @@ app.whenReady().then(async () => {
     onLog: (msg, level) => diagnostics.log('update', msg, level || 'info')
   });
 
-  // Allow Save Garage's local 127.0.0.1 UI to render cleanly inside Light Launcher's embedded iframe
-  session.defaultSession.webRequest.onHeadersReceived(
-    { urls: ['http://127.0.0.1:*/*', 'http://localhost:*/*'] },
-    (details, callback) => {
-      const headers = { ...(details.responseHeaders || {}) };
-      for (const key of Object.keys(headers)) {
-        const lower = key.toLowerCase();
-        if (lower === 'x-frame-options') {
-          delete headers[key];
-        } else if (lower === 'content-security-policy' && Array.isArray(headers[key])) {
-          headers[key] = headers[key].map((v) =>
-            v.replace(/frame-ancestors\s+[^;]+;?/gi, '').trim()
-          );
-        }
-      }
-      callback({ responseHeaders: headers });
-    }
-  );
-
-  // Auto-detect Game, LarpCity, and Darner directories whenever missing or invalid
+  // Auto-detect Game, LarpCity (@larpc preferred), and Darner directories whenever missing or invalid
   const s = configManager.getSettings();
   const patch: Partial<LauncherSettings> = {};
   if (!s.gameDir || !fs.existsSync(path.join(s.gameDir, 'game_scarlett_master.exe'))) {
     const detected = autoDetectDirectories();
     if (detected.gameDirs[0]) patch.gameDir = detected.gameDirs[0];
   }
-  if (!s.larpDir || !fs.existsSync(path.join(s.larpDir, 'bin', 'larp.exe'))) {
+  const preferredLarpc = path.join(os.homedir(), 'Downloads', 'larpc');
+  const legacyLarp = path.join(os.homedir(), 'Downloads', 'Larp');
+  const hasPreferredLarpc = fs.existsSync(path.join(preferredLarpc, 'bin', 'larp.exe'));
+  const larpMissing = !s.larpDir || !fs.existsSync(path.join(s.larpDir, 'bin', 'larp.exe'));
+  const isOnLegacyLarp =
+    Boolean(s.larpDir) && path.resolve(s.larpDir).toLowerCase() === path.resolve(legacyLarp).toLowerCase();
+
+  if (hasPreferredLarpc && (larpMissing || isOnLegacyLarp)) {
+    patch.larpDir = preferredLarpc;
+    const ini = readLarpOptionsIni(preferredLarpc);
+    patch.frameRate = ini.frameRate;
+    patch.streamBudget = ini.streamBudget;
+  } else if (larpMissing) {
     const detectedLarp = detectLarpInstallations(s.larpDir);
     if (detectedLarp[0]) {
       patch.larpDir = detectedLarp[0];

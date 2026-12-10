@@ -21,7 +21,7 @@ import { SavesView } from './components/SavesView';
 import { SaveEditorWorkspace } from './components/save-editor/SaveEditorWorkspace';
 import { SettingsView } from './components/SettingsView';
 import { CrashView, LogView } from './components/LogAndCrashViews';
-import { OnboardingWizard, UpdateModal, VersionsModal } from './components/Modals';
+import { LauncherUpdateModal, OnboardingWizard, UpdateModal, VersionsModal } from './components/Modals';
 import { ConfirmDialog } from './components/ui/ConfirmDialog';
 import { sanitizeNotificationText, ToastCenter, ToastItem, ToastTone } from './components/ui/ToastCenter';
 
@@ -39,6 +39,7 @@ export default function App() {
   const [runtimeBusy, setRuntimeBusy] = useState(false);
   const [launcherUpdate, setLauncherUpdate] = useState<LauncherUpdateState | null>(null);
   const [dismissedUpdateBanner, setDismissedUpdateBanner] = useState(false);
+  const [showLauncherUpdateModal, setShowLauncherUpdateModal] = useState(false);
   const [settingsInitCat, setSettingsInitCat] = useState<'updates' | undefined>(undefined);
   const [showUpdateModal, setShowUpdateModal] = useState(false);
   const [showVersionsModal, setShowVersionsModal] = useState(false);
@@ -47,12 +48,19 @@ export default function App() {
   const [parallax, setParallax] = useState({ x: 0, y: 0 });
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [stopConfirmOpen, setStopConfirmOpen] = useState(false);
+  const lastToastRef = React.useRef<{ key: string; ts: number }>({ key: '', ts: 0 });
 
   const pushToast = useCallback((message: string, tone: ToastTone = 'info', title?: string) => {
     const safeMessage = sanitizeNotificationText(message, 'Action completed.');
     const safeTitle = title ? sanitizeNotificationText(title) : undefined;
-    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    setToasts((prev) => [...prev.slice(-4), { id, message: safeMessage, tone, title: safeTitle }]);
+    const dedupeKey = `${tone}|${safeTitle || ''}|${safeMessage}`;
+    const now = Date.now();
+    if (lastToastRef.current.key === dedupeKey && now - lastToastRef.current.ts < 2500) {
+      return;
+    }
+    lastToastRef.current = { key: dedupeKey, ts: now };
+    const id = `${now}-${Math.random().toString(36).slice(2, 7)}`;
+    setToasts((prev) => [...prev.slice(-3), { id, message: safeMessage, tone, title: safeTitle }]);
   }, []);
 
   const dismissToast = useCallback((id: string) => {
@@ -129,8 +137,8 @@ export default function App() {
               'info',
               'Darner Update Available'
             );
+            setRuntimeManagerOpen(true);
           }
-          setRuntimeManagerOpen(true);
         } else if (!silent) {
           pushToast('Darner runtime is up to date.', 'success');
         }
@@ -141,7 +149,7 @@ export default function App() {
         const isSkipped = snap.settings.skippedLarpVersions.includes(res.plan.targetVersion);
         if (isNewer && !isSkipped) {
           setPendingUpdate(res.plan);
-          setShowUpdateModal(true);
+          if (!silent) setShowUpdateModal(true);
         } else if (!silent) {
           pushToast('LarpCity runtime is up to date.', 'success');
         }
@@ -402,11 +410,27 @@ export default function App() {
           />
 
           {!dismissedUpdateBanner &&
-            (launcherUpdate?.status === 'update-available' || launcherUpdate?.status === 'ready-to-install') && (
-              <div className="se-update-banner">
-                <div>
-                  <strong>Light Launcher v{launcherUpdate.latestVersion}</strong> is available (installed v{state.appVersion}).
-                  {launcherUpdate.status === 'ready-to-install' && ' Verified & ready to install.'}
+            (launcherUpdate?.status === 'update-available' ||
+              launcherUpdate?.status === 'ready-to-install' ||
+              launcherUpdate?.status === 'downloading' ||
+              launcherUpdate?.status === 'verifying') && (
+              <div className={`se-update-banner ${launcherUpdate.release?.required ? 'required' : ''}`}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  <span className={`pill ${launcherUpdate.release?.required ? 'err' : 'ok'}`}>
+                    {launcherUpdate.release?.required
+                      ? 'Required Update'
+                      : launcherUpdate.status === 'ready-to-install'
+                        ? 'Ready to Install'
+                        : 'Update Available'}
+                  </span>
+                  <span>
+                    <strong>Light Launcher v{launcherUpdate.latestVersion}</strong> (installed v{state.appVersion})
+                    {launcherUpdate.status === 'downloading' && launcherUpdate.download
+                      ? ` · Downloading ${launcherUpdate.download.percent.toFixed(0)}%`
+                      : launcherUpdate.status === 'verifying'
+                        ? ' · Verifying signature...'
+                        : ''}
+                  </span>
                 </div>
                 <div style={{ display: 'flex', gap: 8 }}>
                   <button
@@ -417,40 +441,46 @@ export default function App() {
                           .launcherUpdaterInstall(false)
                           .catch((e) => pushToast(e instanceof Error ? e.message : String(e), 'error'));
                       } else {
-                        setSettingsInitCat('updates');
-                        setActiveTab('settings');
-                        window.lightLauncher
-                          .launcherUpdaterDownload()
-                          .catch((e) => pushToast(e instanceof Error ? e.message : String(e), 'error'));
+                        setShowLauncherUpdateModal(true);
+                        if (launcherUpdate.status === 'update-available') {
+                          window.lightLauncher
+                            .launcherUpdaterDownload()
+                            .catch((e) => pushToast(e instanceof Error ? e.message : String(e), 'error'));
+                        }
                       }
                     }}
                   >
-                    {launcherUpdate.status === 'ready-to-install' ? 'Restart & Install' : 'Update Now'}
+                    {launcherUpdate.status === 'ready-to-install'
+                      ? 'Restart & Install'
+                      : launcherUpdate.status === 'downloading' || launcherUpdate.status === 'verifying'
+                        ? 'View Progress'
+                        : 'Update Now'}
                   </button>
                   <button
                     className="se-btn se-btn-ghost se-btn-sm"
-                    onClick={() => {
-                      setSettingsInitCat('updates');
-                      setActiveTab('settings');
-                    }}
+                    onClick={() => setShowLauncherUpdateModal(true)}
                   >
                     Details
                   </button>
-                  <button className="se-btn se-btn-ghost se-btn-sm" onClick={() => setDismissedUpdateBanner(true)}>
-                    Later
-                  </button>
-                  <button
-                    className="se-btn se-btn-ghost se-btn-sm"
-                    onClick={async () => {
-                      if (launcherUpdate.latestVersion) {
-                        await window.lightLauncher.launcherUpdaterSkip(launcherUpdate.latestVersion);
-                        setDismissedUpdateBanner(true);
-                        pushToast(`Skipped v${launcherUpdate.latestVersion}.`, 'info');
-                      }
-                    }}
-                  >
-                    Skip
-                  </button>
+                  {!launcherUpdate.release?.required && (
+                    <>
+                      <button className="se-btn se-btn-ghost se-btn-sm" onClick={() => setDismissedUpdateBanner(true)}>
+                        Later
+                      </button>
+                      <button
+                        className="se-btn se-btn-ghost se-btn-sm"
+                        onClick={async () => {
+                          if (launcherUpdate.latestVersion) {
+                            await window.lightLauncher.launcherUpdaterSkip(launcherUpdate.latestVersion);
+                            setDismissedUpdateBanner(true);
+                            pushToast(`Skipped v${launcherUpdate.latestVersion}.`, 'info');
+                          }
+                        }}
+                      >
+                        Skip
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
             )}
@@ -647,6 +677,38 @@ export default function App() {
               onFinish={() => setShowOnboarding(false)}
               onToast={showToast}
               onRefresh={refreshState}
+            />
+          )}
+        </AnimatePresence>
+
+        <AnimatePresence>
+          {showLauncherUpdateModal && launcherUpdate && (
+            <LauncherUpdateModal
+              update={launcherUpdate}
+              onClose={() => setShowLauncherUpdateModal(false)}
+              onDownload={() => {
+                window.lightLauncher
+                  .launcherUpdaterDownload()
+                  .catch((e) => pushToast(e instanceof Error ? e.message : String(e), 'error'));
+              }}
+              onInstall={() => {
+                window.lightLauncher
+                  .launcherUpdaterInstall(false)
+                  .catch((e) => pushToast(e instanceof Error ? e.message : String(e), 'error'));
+              }}
+              onRetry={() => {
+                window.lightLauncher
+                  .launcherUpdaterCheck()
+                  .catch((e) => pushToast(e instanceof Error ? e.message : String(e), 'error'));
+              }}
+              onSkip={async () => {
+                if (launcherUpdate.latestVersion) {
+                  await window.lightLauncher.launcherUpdaterSkip(launcherUpdate.latestVersion);
+                  setShowLauncherUpdateModal(false);
+                  setDismissedUpdateBanner(true);
+                  pushToast(`Skipped v${launcherUpdate.latestVersion}.`, 'info');
+                }
+              }}
             />
           )}
         </AnimatePresence>
