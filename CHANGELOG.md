@@ -1,5 +1,25 @@
 # Changelog
 
+## [1.6.0] - 2026-12-10
+
+### Major Overhaul — Save Editor v2
+- **Real Binary ASAV Header Parsing (`electron/services/asavParser.ts`)**:
+  - Reads the real GTA VI ASAV v1/v2 `0x170`-byte unencrypted header directly from every discovered save file (`0x20` timestamp, `0x28` UTF-16LE mission title, `0x128` slot identifier, `0x150` autosave flag, `0x158` float32 story completion %, `0x15C` slot index, `0x160` Jenkins OAT checksum).
+  - Displays saves cleanly in the same readable format as the in-game Load menu (e.g. `(Autosave) Checking Out (37.6%)`, `Caught Slipping (63.4%)`) instead of raw internal container IDs like `SARC0015 - v58`.
+  - Automatically skips non-story files (`SettingsProfileSettings`, `Player`) and caches parsed headers by mtime & file size for instant re-scans.
+- **Complete Multi-Slot & Multi-Platform Save Discovery**:
+  - Scans up to 5 directory levels across LarpCity, LarpCity AMD, Darner (all profiles), downloaded Xbox Live Cloud batches, and custom save directories so every valid manual save and autosave slot is discovered.
+- **Redesigned In-Game Style Save Browser (`My Saves`)**:
+  - Clean split-pane layout with Platform tabs (`All`, `PC Port`, `Xbox Series`, `PlayStation 5`), Build/Profile selector, Search by mission name, Sort by date / completion / mission name / slot, Refresh, Add Folder, Import Save, Duplicate Save (allocates next free slot), Safe Delete (auto-creates ZIP backup + confirmation), Open Folder, and collapsible Advanced Technical Details.
+- **Reorganized Save Editor Navigation & Backups Manager**:
+  - Logical categories (`My Saves`, `Overview`, `Money & Stats`, `Player & World`, `Weapons & Inventory`, `Vehicles`, `Wardrobe & Style`, `Story Progress`, `Missions & Trophies`, `Xbox & PS5 Sync`, `Backups & Recovery`, `Advanced Inspector`).
+  - Added Backup Deletion with confirmation in `Backups & Recovery`, removed unrelated crash log cleanup from the Save Editor, and added an honest Format Support matrix.
+- **Near-Instant Launcher Update Detection**:
+  - Upgraded `LauncherUpdater` to query both the Light Launcher VPS API and GitHub Releases API in parallel (`5s` timeout, `Cache-Control: no-cache`, mandatory Ed25519 signature verification), eliminating the previous 5-minute VPS sync lag.
+  - Reduced VPS backend sync interval (`server/server.mjs`) from 5 minutes to 60 seconds.
+- **Regression Tests**:
+  - Added unit & round-trip tests in `tests/asavAndSaveDiscovery.test.ts` verifying ASAV header parsing, checksum validation, multi-slot detection, byte-for-byte duplication, safe backup-before-delete, and game-running protection.
+
 ## [1.5.6] - 2026-12-10
 
 ### Fixed

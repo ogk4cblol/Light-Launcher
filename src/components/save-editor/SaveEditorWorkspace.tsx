@@ -89,17 +89,18 @@ interface NavDef {
 }
 
 const STUDIO_NAV: NavDef[] = [
-  { id: 'overview', label: 'Dashboard', short: 'Home', keywords: 'overview summary mission character presets', icon: LayoutDashboard, alwaysEnabled: true },
-  { id: 'finances', label: 'Finances & Bank', short: 'Money', keywords: 'money cash bank savings stash lucia jason', icon: DollarSign },
-  { id: 'world', label: 'World & Stats', short: 'World', keywords: 'weather time wanted health armor map stats cheats', icon: Compass },
-  { id: 'arsenal', label: 'Arsenal & Ammo', short: 'Guns', keywords: 'weapons guns ammo attachments loadouts', icon: Crosshair },
-  { id: 'garage', label: 'Garage & Rides', short: 'Garage', keywords: 'vehicles cars bikes impound upgrades paint', icon: Car },
-  { id: 'wardrobe', label: 'Wardrobe & Style', short: 'Style', keywords: 'clothes outfits items accessories', icon: Shirt },
-  { id: 'completion', label: '100% Checklist', short: '100%', keywords: 'story missions collectibles progress checklist', icon: Target },
-  { id: 'trophies', label: 'Trophies & Awards', short: 'Trophy', keywords: 'achievements platinum awards', icon: Trophy },
-  { id: 'inspector', label: 'Raw Inspector', short: 'Raw', keywords: 'json hex binary sections advanced', icon: Code2 },
-  { id: 'console', label: 'Xbox & PS5 Sync', short: 'Console', keywords: 'xbox live cloud ps5 playstation garlicsaves sign in pair transfer upload send back', icon: Gamepad2, alwaysEnabled: true },
-  { id: 'backups', label: 'Backups & Tools', short: 'Backups', keywords: 'restore snapshot crash logs troubleshooting xbox ps5 formats', icon: History, alwaysEnabled: true }
+  { id: 'saves', label: 'My Saves', short: 'Saves', keywords: 'my saves browser load switch slot mission pc xbox ps5 import duplicate delete', icon: HardDrive, alwaysEnabled: true },
+  { id: 'overview', label: 'Overview', short: 'Home', keywords: 'overview summary mission character presets', icon: LayoutDashboard },
+  { id: 'finances', label: 'Money & Stats', short: 'Money', keywords: 'money cash bank savings stash lucia jason stats', icon: DollarSign },
+  { id: 'world', label: 'Player & World', short: 'Player', keywords: 'player weather time wanted health armor map stats teleport character', icon: Compass },
+  { id: 'arsenal', label: 'Weapons & Inventory', short: 'Guns', keywords: 'weapons guns ammo attachments loadouts inventory', icon: Crosshair },
+  { id: 'garage', label: 'Vehicles', short: 'Cars', keywords: 'vehicles cars bikes impound upgrades paint garage safehouses', icon: Car },
+  { id: 'wardrobe', label: 'Wardrobe & Style', short: 'Style', keywords: 'clothes outfits items accessories hair', icon: Shirt },
+  { id: 'completion', label: 'Story Progress', short: '100%', keywords: 'story progress collectibles checklist stunts gyms challenges', icon: Target },
+  { id: 'trophies', label: 'Missions & Trophies', short: 'Trophies', keywords: 'missions achievements platinum awards trophies', icon: Trophy },
+  { id: 'console', label: 'Xbox & PS5 Sync', short: 'Sync', keywords: 'xbox live cloud ps5 playstation garlicsaves sign in pair transfer conversion upload', icon: Gamepad2, alwaysEnabled: true },
+  { id: 'backups', label: 'Backups & Recovery', short: 'Backups', keywords: 'restore snapshot backup recovery compatibility', icon: History, alwaysEnabled: true },
+  { id: 'inspector', label: 'Advanced Inspector', short: 'Raw', keywords: 'json hex binary sections advanced raw', icon: Code2 }
 ];
 
 interface LoadedSaveContext {
@@ -352,7 +353,7 @@ export const SaveEditorWorkspace: React.FC<SaveEditorWorkspaceProps> = ({ onNoti
     } catch {
       // ignore
     }
-    return 'overview';
+    return 'saves';
   });
 
   const [navSearch, setNavSearch] = useState('');
@@ -648,6 +649,7 @@ export const SaveEditorWorkspace: React.FC<SaveEditorWorkspaceProps> = ({ onNoti
             compatibilityNote: slot.compatibilityNote,
             canDirectApply: true
           });
+          setSection('overview');
           onNotify(formatLoadedSaveMessage(res, st, srcLabel), 'success', 'Save Loaded');
         } else {
           // Load file via Save Editor binary importer (Xbox, PS5, JSAV, ZIP, or custom file)
@@ -667,6 +669,7 @@ export const SaveEditorWorkspace: React.FC<SaveEditorWorkspaceProps> = ({ onNoti
             compatibilityNote: res.compatibilityNote || slot.compatibilityNote,
             canDirectApply: false
           });
+          setSection('overview');
           onNotify(`Loaded ${slot.displayName} (${res.platformLabel || platLabel}).`, 'success', 'Save Loaded');
         }
       } catch (err) {
@@ -1020,14 +1023,66 @@ export const SaveEditorWorkspace: React.FC<SaveEditorWorkspaceProps> = ({ onNoti
     });
   };
 
+  const handleDuplicateSlot = async (source: SaveSourceInfo, slot: DiscoveredSaveSlot) => {
+    if (!slot.filePath) return;
+    setBusyMessage('Duplicating save...');
+    try {
+      const res = await window.lightLauncher.saveEditorDuplicateSlot({
+        slotPath: slot.filePath,
+        containerDir: slot.containerDir
+      });
+      await refreshSources();
+      onNotify(
+        `Created copy in ${res.newSlot} (${slot.missionName || slot.displayName})`,
+        'success',
+        'Save Duplicated'
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), 'error', 'Duplicate Failed');
+    } finally {
+      setBusyMessage(null);
+    }
+  };
+
+  const handleDeleteSlot = async (source: SaveSourceInfo, slot: DiscoveredSaveSlot) => {
+    if (!slot.filePath) return;
+    setBusyMessage('Backing up & deleting save...');
+    try {
+      await window.lightLauncher.saveEditorDeleteSlot({
+        slotPath: slot.filePath,
+        containerDir: slot.containerDir,
+        slotLabel: `${source.runtimeLabel} - ${slot.displayName}`
+      });
+      await refreshSources();
+      window.lightLauncher
+        .listSaves()
+        .then((res) => setPcBackupList(res.backups || []))
+        .catch(() => {});
+      onNotify(
+        `Deleted "${slot.displayName}". An automatic backup was saved in Backups & Recovery.`,
+        'success',
+        'Save Deleted'
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), 'error', 'Delete Failed');
+    } finally {
+      setBusyMessage(null);
+    }
+  };
+
   const slotOptions = useMemo(
     () =>
-      (state?.slots || []).map((s) => ({
-        value: s.file,
-        label: s.label || s.file,
-        description: `${s.mission || 'Free Roam'}${s.pct ? ` · ${s.pct}%` : ''}`,
-        badge: s.changes.length > 0 ? `${s.changes.length} edited` : s.autosave ? 'Auto' : undefined
-      })),
+      (state?.slots || []).map((s) => {
+        const mission = s.mission || 'Free Roam';
+        const pctPart = s.pct !== undefined && s.pct !== null && String(s.pct) !== '' ? ` (${s.pct}%)` : '';
+        const readable = `${s.autosave ? '(Autosave) ' : ''}${mission}${pctPart}`;
+        return {
+          value: s.file,
+          label: readable,
+          description: s.label || s.file,
+          badge: s.changes.length > 0 ? `${s.changes.length} edited` : s.autosave ? 'Auto' : undefined
+        };
+      }),
     [state?.slots]
   );
 
@@ -1077,7 +1132,7 @@ export const SaveEditorWorkspace: React.FC<SaveEditorWorkspaceProps> = ({ onNoti
           {!sidebarCollapsed && (
             <div className="se-rail-brand-text">
               <span className="se-rail-title">Save Editor</span>
-              <span className="se-rail-sub">ASAV v2 Studio</span>
+              <span className="se-rail-sub">Light Launcher</span>
             </div>
           )}
           <button
@@ -1203,7 +1258,7 @@ export const SaveEditorWorkspace: React.FC<SaveEditorWorkspaceProps> = ({ onNoti
                       } else {
                         handleSelectPlatformFilter('pcport');
                         refreshSources();
-                        setSourceModalOpen(true);
+                        setSection('saves');
                       }
                     }}
                     title={
@@ -1524,29 +1579,10 @@ export const SaveEditorWorkspace: React.FC<SaveEditorWorkspaceProps> = ({ onNoti
                     .catch(() => {});
                 }}
                 onNotify={onNotify}
-                onRefreshLauncher={onRefreshLauncher}
               />
             </div>
-          ) : !state?.loaded ? (
+          ) : section === 'saves' || !state?.loaded ? (
             <div className="se-page-inner se-welcome-browser">
-              <div className="se-welcome-banner">
-                <SaveEditorMark size={44} />
-                <div>
-                  <h1 className="se-welcome-title-sm">Save Editor Studio</h1>
-                  <p className="se-welcome-desc-sm">
-                    Select a detected LarpCity, Darner, or custom save directory, or import an external PC Port, Xbox
-                    Series, PlayStation 5, or decrypted JSAV file. Automatic backups are created before any save is
-                    overwritten.
-                  </p>
-                </div>
-                {pcBackupList.length > 0 && (
-                  <div className="se-welcome-backups" style={{ marginLeft: 'auto', flexShrink: 0 }}>
-                    <History size={14} />
-                    <span>{pcBackupList.length} backup(s)</span>
-                  </div>
-                )}
-              </div>
-
               <SaveSourceBrowser
                 sources={sources}
                 selectedSourceId={selectedSourceId}
@@ -1556,6 +1592,8 @@ export const SaveEditorWorkspace: React.FC<SaveEditorWorkspaceProps> = ({ onNoti
                 onSelectSource={handleSelectSourceId}
                 onSelectPlatformFilter={handleSelectPlatformFilter}
                 onLoadDiscoveredSlot={handleLoadDiscoveredSlot}
+                onDuplicateSlot={handleDuplicateSlot}
+                onDeleteSlot={handleDeleteSlot}
                 onImportExternal={(plat) => handleImportFile(undefined, plat)}
                 onPickCustomDir={handlePickCustomDir}
                 onRefreshSources={refreshSources}
@@ -1755,6 +1793,8 @@ export const SaveEditorWorkspace: React.FC<SaveEditorWorkspaceProps> = ({ onNoti
                       onSelectSource={handleSelectSourceId}
                       onSelectPlatformFilter={handleSelectPlatformFilter}
                       onLoadDiscoveredSlot={handleLoadDiscoveredSlot}
+                      onDuplicateSlot={handleDuplicateSlot}
+                      onDeleteSlot={handleDeleteSlot}
                       onImportExternal={(plat) => handleImportFile(undefined, plat)}
                       onPickCustomDir={handlePickCustomDir}
                       onRefreshSources={refreshSources}

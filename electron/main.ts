@@ -35,7 +35,11 @@ import {
 } from './services/saveManager';
 import { MenyooManager } from './services/menyooManager';
 import { SaveGarageManager } from './services/saveGarageManager';
-import { discoverAllSaveSources } from './services/saveDiscovery';
+import {
+  deleteDiscoveredSaveWithBackup,
+  discoverAllSaveSources,
+  duplicateDiscoveredSave
+} from './services/saveDiscovery';
 import { LauncherUpdater } from './services/launcherUpdater';
 import { DiagnosticsService } from './services/diagnostics';
 import { HardwareInfo, LauncherSettings, LauncherStateSnapshot } from './services/types';
@@ -595,6 +599,53 @@ function registerIpcHandlers(): void {
     configManager.updateSettings({ saveEditorCustomDir: dir, saveEditorSourceId: sourceId });
     notifyStateChanged();
     return { canceled: false, dir, sourceId };
+  });
+
+  ipcMain.handle(
+    'save-editor:duplicate-slot',
+    (_e, opts: { slotPath: string; containerDir?: string }) => {
+      const gameRunning = larpManager.isGameRunning() || darnerManager.isRunning();
+      const res = duplicateDiscoveredSave({
+        slotPath: opts.slotPath,
+        containerDir: opts.containerDir,
+        gameRunning
+      });
+      diagnostics.log('save', `Duplicated save slot to ${res.newSlot}`);
+      notifyStateChanged();
+      return res;
+    }
+  );
+
+  ipcMain.handle(
+    'save-editor:delete-slot',
+    (_e, opts: { slotPath: string; containerDir?: string; slotLabel: string }) => {
+      const s = configManager.getSettings();
+      const gameRunning = larpManager.isGameRunning() || darnerManager.isRunning();
+      const res = deleteDiscoveredSaveWithBackup({
+        slotPath: opts.slotPath,
+        containerDir: opts.containerDir,
+        slotLabel: opts.slotLabel,
+        backupDir: s.backupDir,
+        gameRunning
+      });
+      diagnostics.log('save', `Backed up and deleted save (${opts.slotLabel}) -> ${path.basename(res.backupZipPath)}`, 'warn');
+      notifyStateChanged();
+      return res;
+    }
+  );
+
+  ipcMain.handle('save-editor:delete-backup', (_e, zipPath: string) => {
+    const s = configManager.getSettings();
+    const resolved = path.resolve(zipPath);
+    const backupRoot = path.resolve(s.backupDir);
+    if (!resolved.toLowerCase().startsWith(backupRoot.toLowerCase())) {
+      throw new Error('Can only delete backup archives inside the configured backup folder.');
+    }
+    if (fs.existsSync(resolved)) {
+      fs.unlinkSync(resolved);
+    }
+    notifyStateChanged();
+    return { ok: true };
   });
 
   ipcMain.handle('save-garage:status', async () => {

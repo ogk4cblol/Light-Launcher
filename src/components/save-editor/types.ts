@@ -1,4 +1,5 @@
 export type EditorSection =
+  | 'saves'
   | 'overview'
   | 'finances'
   | 'world'

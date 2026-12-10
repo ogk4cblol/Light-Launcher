@@ -19,7 +19,6 @@ interface BackupsToolsPanelProps {
   onRestoreBackup: (backup: SaveBackupEntry) => void;
   onRefreshBackups: () => void;
   onNotify: (msg: string, tone?: 'success' | 'info' | 'warning' | 'error', title?: string) => void;
-  onRefreshLauncher?: () => void;
 }
 
 function formatBytes(bytes: number): string {
@@ -33,32 +32,24 @@ export const BackupsToolsPanel: React.FC<BackupsToolsPanelProps> = ({
   activeSaveDir,
   onRestoreBackup,
   onRefreshBackups,
-  onNotify,
-  onRefreshLauncher
+  onNotify
 }) => {
-  const [confirmClearCrashes, setConfirmClearCrashes] = useState(false);
-  const [clearingCrashes, setClearingCrashes] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<SaveBackupEntry | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
-  const handleClearCrashes = async () => {
-    setConfirmClearCrashes(false);
-    setClearingCrashes(true);
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return;
+    const target = deleteTarget;
+    setDeleteTarget(null);
+    setDeleting(true);
     try {
-      const res = (await window.lightLauncher.clearAllCrashes(true)) as {
-        clearedCount?: number;
-        removedLogFiles?: string[];
-      };
-      const count = res?.clearedCount ?? 0;
-      const logs = res?.removedLogFiles?.length ?? 0;
-      onNotify(
-        `Cleared ${count} crash report(s)${logs > 0 ? ` and ${logs} crash log file(s)` : ''}.`,
-        'success',
-        'Crash Logs Cleared'
-      );
-      onRefreshLauncher?.();
+      await window.lightLauncher.saveEditorDeleteBackup(target.zipPath);
+      onNotify(`Deleted backup "${target.name}".`, 'info', 'Backup Removed');
+      onRefreshBackups();
     } catch (e) {
-      onNotify(e instanceof Error ? e.message : String(e), 'error', 'Clear Crashes Failed');
+      onNotify(e instanceof Error ? e.message : String(e), 'error', 'Delete Failed');
     } finally {
-      setClearingCrashes(false);
+      setDeleting(false);
     }
   };
 
@@ -66,9 +57,9 @@ export const BackupsToolsPanel: React.FC<BackupsToolsPanelProps> = ({
     <div className="se-panel-flow">
       <div className="se-section-intro">
         <div>
-          <h2 className="se-view-heading">Backups &amp; Troubleshooting</h2>
+          <h2 className="se-view-heading">Backups &amp; Recovery</h2>
           <p className="se-view-sub">
-            Automatic snapshots are saved before any edited PC Port save is written. Restore any backup or clear crash logs below.
+            Safety snapshots are created automatically before applying edits, deleting saves, or restoring archives.
           </p>
         </div>
         <div className="se-btn-group">
@@ -82,7 +73,7 @@ export const BackupsToolsPanel: React.FC<BackupsToolsPanelProps> = ({
             </button>
           )}
           <button type="button" className="se-btn se-btn-ghost se-btn-sm" onClick={onRefreshBackups}>
-            <History size={14} /> Refresh Backups
+            <History size={14} /> Refresh
           </button>
         </div>
       </div>
@@ -93,8 +84,8 @@ export const BackupsToolsPanel: React.FC<BackupsToolsPanelProps> = ({
           <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
             <ShieldCheck size={16} style={{ color: '#4ade80' }} />
             <div>
-              <h3>Automatic &amp; Manual Save Backups</h3>
-              <p>Restoring a backup replaces the active save directory with the selected snapshot.</p>
+              <h3>Saved Snapshots</h3>
+              <p>Restore any snapshot back to your active save directory or open its ZIP archive.</p>
             </div>
           </div>
           <PillBadge tone={backups.length > 0 ? 'green' : 'neutral'}>{backups.length} backup(s)</PillBadge>
@@ -102,7 +93,7 @@ export const BackupsToolsPanel: React.FC<BackupsToolsPanelProps> = ({
 
         {backups.length === 0 ? (
           <div className="se-empty-inline">
-            <span>No backups recorded yet. A safety backup is automatically created whenever you apply changes.</span>
+            <span>No backups recorded yet. A backup is created automatically whenever you apply changes or delete a save.</span>
           </div>
         ) : (
           <div className="se-backup-list">
@@ -112,6 +103,9 @@ export const BackupsToolsPanel: React.FC<BackupsToolsPanelProps> = ({
                   <div className="se-backup-name">
                     {b.name}
                     <PillBadge tone="neutral">{b.reason}</PillBadge>
+                    {b.runtimeVersion && b.runtimeVersion !== 'unknown' && (
+                      <PillBadge tone="purple">{b.runtimeVersion}</PillBadge>
+                    )}
                   </div>
                   <div className="se-backup-meta">
                     {new Date(b.createdAt).toLocaleString()} · {b.fileCount} files · {formatBytes(b.sizeBytes)}
@@ -123,7 +117,7 @@ export const BackupsToolsPanel: React.FC<BackupsToolsPanelProps> = ({
                     className="se-btn se-btn-ghost se-btn-sm"
                     onClick={() => window.lightLauncher.openPath(b.zipPath).catch((e) => onNotify(String(e), 'error'))}
                   >
-                    <FolderOpen size={13} /> Folder
+                    <FolderOpen size={13} /> Open
                   </button>
                   <button
                     type="button"
@@ -132,6 +126,15 @@ export const BackupsToolsPanel: React.FC<BackupsToolsPanelProps> = ({
                   >
                     <RotateCcw size={13} /> Restore
                   </button>
+                  <button
+                    type="button"
+                    className="se-btn se-btn-danger se-btn-sm"
+                    disabled={deleting}
+                    onClick={() => setDeleteTarget(b)}
+                    title="Delete backup archive"
+                  >
+                    <Trash2 size={13} />
+                  </button>
                 </div>
               </div>
             ))}
@@ -139,78 +142,57 @@ export const BackupsToolsPanel: React.FC<BackupsToolsPanelProps> = ({
         )}
       </section>
 
-      {/* Maintenance & Crash Logs */}
+      {/* Honest Format Compatibility Reference */}
       <section className="se-flat-section">
         <div className="se-flat-head">
           <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
-            <Trash2 size={16} style={{ color: '#f87171' }} />
+            <Info size={16} style={{ color: '#c4b5fd' }} />
             <div>
-              <h3>Crash Logs &amp; Diagnostics Cleanup</h3>
-              <p>Clear stored Light Launcher crash reports and runtime crash logs without touching saves or game files.</p>
-            </div>
-          </div>
-          <button
-            type="button"
-            className="se-btn se-btn-danger se-btn-sm"
-            disabled={clearingCrashes}
-            onClick={() => setConfirmClearCrashes(true)}
-          >
-            <Trash2 size={13} /> {clearingCrashes ? 'Clearing...' : 'Clear Crash Logs'}
-          </button>
-        </div>
-      </section>
-
-      {/* Supported Platforms & Compatibility Matrix */}
-      <section className="se-flat-section">
-        <div className="se-flat-head">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
-            <Info size={16} style={{ color: 'var(--se-accent-light)' }} />
-            <div>
-              <h3>Platform Compatibility Matrix</h3>
-              <p>Supported GTA VI save container formats handled locally with ASAV v2 checksum signing.</p>
+              <h3>Verified Save Format Support</h3>
+              <p>Exact editing, transfer, and conversion capabilities implemented in Light Launcher.</p>
             </div>
           </div>
         </div>
         <div className="se-compat-grid">
-          <div className="se-compat-item ok">
-            <CheckCircle2 size={15} color="#4ade80" />
+          <div className="se-compat-item">
+            <CheckCircle2 size={14} style={{ color: '#4ade80' }} />
             <div>
-              <strong>PC Port (LarpCity &amp; Darner)</strong>
-              <span>Direct folder detection, 1-click Apply Changes, automatic backup, ASAV v2 signing.</span>
+              <strong>PC Port (LarpCity, LarpCity AMD &amp; Darner)</strong>
+              <span>Native ASAV v2 editing, checksum/HMAC re-signing, auto-backup, and direct apply.</span>
             </div>
           </div>
-          <div className="se-compat-item ok">
-            <CheckCircle2 size={15} color="#4ade80" />
+          <div className="se-compat-item">
+            <CheckCircle2 size={14} style={{ color: '#4ade80' }} />
             <div>
-              <strong>Xbox Series X|S</strong>
-              <span>Import Xbox save containers / .zip archives, edit all fields, export re-signed Xbox .zip.</span>
+              <strong>Xbox Series X|S (Xbox Live Cloud &amp; ASAV v2)</strong>
+              <span>Direct Xbox Live Cloud pull &amp; send-back, local ASAV v2 import, and PC ↔ Xbox conversion.</span>
             </div>
           </div>
-          <div className="se-compat-item ok">
-            <CheckCircle2 size={15} color="#4ade80" />
+          <div className="se-compat-item">
+            <CheckCircle2 size={14} style={{ color: '#4ade80' }} />
             <div>
-              <strong>PlayStation 5</strong>
-              <span>Import PS5 chives.dat / Slayer saves &amp; containers, edit, export PS5 file or container .zip.</span>
+              <strong>PlayStation 5 (Data Transfer / GarlicSaves / Slayer)</strong>
+              <span>Direct LAN Data Transfer pull &amp; send-back, `chives.dat` / ASAV v1 import, and PC ↔ PS5 export.</span>
             </div>
           </div>
-          <div className="se-compat-item muted">
-            <XCircle size={15} color="#94a3b8" />
+          <div className="se-compat-item">
+            <XCircle size={14} style={{ color: '#f87171' }} />
             <div>
-              <strong>Encrypted Cloud-Only / PS4</strong>
-              <span>Unsupported — console cloud saves must be extracted via local container or decrypted JSAV first.</span>
+              <strong>Legacy Consoles (Xbox 360 / PS3) &amp; Unrecognized Files</strong>
+              <span>GTA VI does not exist on Xbox 360 or PS3; unrecognized files are safely blocked to prevent corruption.</span>
             </div>
           </div>
         </div>
       </section>
 
       <ConfirmDialog
-        open={confirmClearCrashes}
-        title="Clear All Crash Reports & Logs?"
-        description="Removes stored Light Launcher crash reports and runtime crash log files. Your game files, saves, and backups are never affected."
-        confirmLabel="Clear Crash Logs"
-        danger
-        onConfirm={handleClearCrashes}
-        onCancel={() => setConfirmClearCrashes(false)}
+        open={Boolean(deleteTarget)}
+        title="Delete Backup Archive?"
+        message={deleteTarget ? `Permanently delete backup "${deleteTarget.name}" from disk?` : ''}
+        confirmLabel="Delete Backup"
+        danger={true}
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={handleConfirmDelete}
       />
     </div>
   );

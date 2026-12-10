@@ -132,6 +132,61 @@ export class LauncherUpdater {
     this.onUpdate(this.getState());
   }
 
+  private async fetchFromVpsApi(
+    serverUrl: string,
+    channel: 'stable' | 'beta'
+  ): Promise<LauncherReleaseInfo | 'up-to-date' | null> {
+    const checkUrl = `${serverUrl}/api/v1/updates?current=${encodeURIComponent(
+      this.state.currentVersion
+    )}&channel=${encodeURIComponent(channel)}&os=win32&arch=x64`;
+    const res = await fetch(checkUrl, {
+      headers: { 'User-Agent': `Light-Launcher/${this.state.currentVersion}`, 'Cache-Control': 'no-cache' },
+      signal: AbortSignal.timeout(5_000)
+    });
+    if (res.status === 204) return 'up-to-date';
+    if (!res.ok) throw new Error(`Update server returned HTTP ${res.status}`);
+    const rel = (await res.json()) as LauncherReleaseInfo;
+    return rel?.version ? rel : 'up-to-date';
+  }
+
+  private async fetchFromGitHubApi(channel: 'stable' | 'beta'): Promise<LauncherReleaseInfo | null> {
+    const apiUrl =
+      channel === 'beta'
+        ? 'https://api.github.com/repos/ogk4cblol/Light-Launcher/releases?per_page=5'
+        : 'https://api.github.com/repos/ogk4cblol/Light-Launcher/releases/latest';
+    const res = await fetch(apiUrl, {
+      headers: {
+        Accept: 'application/vnd.github+json',
+        'User-Agent': `Light-Launcher/${this.state.currentVersion}`,
+        'Cache-Control': 'no-cache'
+      },
+      signal: AbortSignal.timeout(5_000)
+    });
+    if (!res.ok) return null;
+    const raw = await res.json();
+    const relObj = Array.isArray(raw) ? raw.find((r) => !r.draft) : raw;
+    if (!relObj || !Array.isArray(relObj.assets)) return null;
+    const manifestAsset = relObj.assets.find(
+      (a: { name?: string; browser_download_url?: string }) =>
+        String(a?.name || '').toLowerCase() === 'update-manifest.json'
+    );
+    if (!manifestAsset?.browser_download_url) return null;
+    const mRes = await fetch(manifestAsset.browser_download_url, {
+      headers: { 'User-Agent': `Light-Launcher/${this.state.currentVersion}`, 'Cache-Control': 'no-cache' },
+      signal: AbortSignal.timeout(5_000)
+    });
+    if (!mRes.ok) return null;
+    const manifest = (await mRes.json()) as LauncherReleaseInfo;
+    if (!manifest?.version) return null;
+    if (!manifest.installerUrl) {
+      const setupAsset = relObj.assets.find((a: { name?: string }) =>
+        String(a?.name || '').toLowerCase() === String(manifest.installerFileName || '').toLowerCase()
+      );
+      if (setupAsset?.browser_download_url) manifest.installerUrl = setupAsset.browser_download_url;
+    }
+    return manifest;
+  }
+
   async checkForUpdates(opts: {
     serverUrl?: string;
     channel?: 'stable' | 'beta';
@@ -146,41 +201,50 @@ export class LauncherUpdater {
     this.emit({ status: 'checking', serverUrl, channel, error: null });
 
     try {
-      const checkUrl = `${serverUrl}/api/v1/updates?current=${encodeURIComponent(
-        this.state.currentVersion
-      )}&channel=${encodeURIComponent(channel)}&os=win32&arch=x64`;
+      // Check VPS API and GitHub Releases API in parallel for near-instant update detection
+      const isCustomTestServer =
+        serverUrl.startsWith('http://127.0.0.1') || serverUrl.startsWith('http://localhost');
 
-      const res = await fetch(checkUrl, {
-        headers: { 'User-Agent': `Light-Launcher/${this.state.currentVersion}` },
-        signal: AbortSignal.timeout(12_000)
-      });
+      const [vpsResult, ghResult] = await Promise.allSettled([
+        this.fetchFromVpsApi(serverUrl, channel),
+        isCustomTestServer ? Promise.resolve(null) : this.fetchFromGitHubApi(channel)
+      ]);
 
       const now = new Date().toISOString();
+      const candidates: LauncherReleaseInfo[] = [];
 
-      if (res.status === 204) {
-        this.onLog(`Light Launcher v${this.state.currentVersion} is up to date (${channel}).`);
+      if (vpsResult.status === 'fulfilled' && vpsResult.value && vpsResult.value !== 'up-to-date') {
+        candidates.push(vpsResult.value);
+      }
+      if (ghResult.status === 'fulfilled' && ghResult.value) {
+        candidates.push(ghResult.value);
+      }
+
+      if (candidates.length === 0) {
+        if (vpsResult.status === 'fulfilled' || ghResult.status === 'fulfilled') {
+          this.onLog(`Light Launcher v${this.state.currentVersion} is up to date (${channel}).`);
+          this.emit({
+            status: 'up-to-date',
+            serverOnline: true,
+            lastCheckedAt: now,
+            latestVersion: this.state.currentVersion,
+            release: null,
+            error: null
+          });
+          return this.getState();
+        }
+        throw vpsResult.status === 'rejected' ? vpsResult.reason : new Error('Update check failed');
+      }
+
+      // Pick the highest semver candidate that is newer than currentVersion
+      candidates.sort((a, b) => compareSemver(b.version, a.version));
+      const newer = candidates.filter((c) => compareSemver(c.version, this.state.currentVersion) > 0);
+      if (newer.length === 0) {
         this.emit({
           status: 'up-to-date',
           serverOnline: true,
           lastCheckedAt: now,
-          latestVersion: this.state.currentVersion,
-          release: null,
-          error: null
-        });
-        return this.getState();
-      }
-
-      if (!res.ok) {
-        throw new Error(`Update server returned HTTP ${res.status}`);
-      }
-
-      const rel = (await res.json()) as LauncherReleaseInfo;
-      if (!rel?.version || compareSemver(rel.version, this.state.currentVersion) <= 0) {
-        this.emit({
-          status: 'up-to-date',
-          serverOnline: true,
-          lastCheckedAt: now,
-          latestVersion: rel?.version || this.state.currentVersion,
+          latestVersion: candidates[0].version || this.state.currentVersion,
           release: null,
           error: null
         });
@@ -188,8 +252,9 @@ export class LauncherUpdater {
       }
 
       // Mandatory cryptographic Ed25519 signature check before trusting any release
-      if (!verifyReleaseSignature(rel)) {
-        const msg = `Rejected release v${rel.version}: invalid Ed25519 update signature.`;
+      const rel = newer.find((c) => verifyReleaseSignature(c));
+      if (!rel) {
+        const msg = `Rejected release v${newer[0].version}: invalid Ed25519 update signature.`;
         this.onLog(msg, 'error');
         this.emit({
           status: 'failed',

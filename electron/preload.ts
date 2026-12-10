@@ -71,6 +71,11 @@ const api = {
   // Save Editor (Headless Save Engine + Multi-Runtime / Multi-Platform Save Bridge)
   saveEditorDiscoverSources: () => ipcRenderer.invoke('save-editor:discover-sources'),
   saveEditorPickSaveDir: () => ipcRenderer.invoke('save-editor:pick-save-dir'),
+  saveEditorDuplicateSlot: (opts: { slotPath: string; containerDir?: string }) =>
+    ipcRenderer.invoke('save-editor:duplicate-slot', opts),
+  saveEditorDeleteSlot: (opts: { slotPath: string; containerDir?: string; slotLabel: string }) =>
+    ipcRenderer.invoke('save-editor:delete-slot', opts),
+  saveEditorDeleteBackup: (zipPath: string) => ipcRenderer.invoke('save-editor:delete-backup', zipPath),
   saveGarageStatus: () => ipcRenderer.invoke('save-garage:status'),
   saveGarageStart: () => ipcRenderer.invoke('save-garage:start'),
   saveGarageStop: () => ipcRenderer.invoke('save-garage:stop'),

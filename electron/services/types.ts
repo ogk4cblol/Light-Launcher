@@ -23,7 +23,15 @@ export interface DiscoveredSaveSlot {
   slot: string;
   containerName: string;
   displayName: string;
+  missionName?: string;
+  isAutosave?: boolean;
+  completionPercent?: number | null;
+  slotIndex?: number;
+  savedAt?: string | null;
+  asavVersion?: number | null;
+  checksumOk?: boolean | null;
   filePath: string;
+  containerDir?: string;
   versionFolder: string | null;
   fileCount: number;
   sizeBytes: number;
@@ -36,9 +44,10 @@ export interface DiscoveredSaveSlot {
 
 export interface SaveSourceInfo {
   id: string;
-  runtime: 'larpcity' | 'darner' | 'custom' | 'manual';
+  runtime: 'larpcity' | 'larp-amd' | 'darner' | 'xbox-cloud' | 'ps5-console' | 'custom' | 'manual';
   runtimeLabel: string;
   buildLabel: string;
+  profileLabel?: string;
   platform: SavePlatformId;
   platformLabel: string;
   saveRoot: string;
