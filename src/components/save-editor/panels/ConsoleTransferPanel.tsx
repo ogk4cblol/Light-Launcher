@@ -35,7 +35,7 @@ interface ConsoleTransferPanelProps {
   activeTab: ConsolePlatformTab;
   onChangeTab: (tab: ConsolePlatformTab) => void;
   onRefreshState: () => Promise<EngineState | null>;
-  onOpenEditorAfterLoad: (platform: 'xbox' | 'ps5') => Promise<void>;
+  onOpenEditorAfterLoad: (platform: 'xbox' | 'ps5', preferredSlot?: string) => Promise<void>;
   onImportLocalFile: (platform: 'xbox' | 'ps5') => void;
   onNotify: (msg: string, tone?: 'success' | 'info' | 'warning' | 'error', title?: string) => void;
 }
@@ -188,16 +188,22 @@ export const ConsoleTransferPanel: React.FC<ConsoleTransferPanelProps> = ({
       );
     });
 
-  const handleXboxOpenEditor = () =>
-    run('xbox-editor', async () => {
+  const handleXboxOpenEditor = (preferredSlot?: string) =>
+    run(`xbox-editor${preferredSlot ? `-${preferredSlot}` : ''}`, async () => {
       // Close any active PC local-edit session first so the engine doesn't reject with "busy"
       if (engineState?.localEdit && !engineState?.xboxCloudSession) {
         await saveEditorClient.closeLocalEdit().catch(() => {});
       }
       await saveEditorClient.xboxOpenEditor(true);
       await saveEditorClient.waitForJob(60_000);
-      await onOpenEditorAfterLoad('xbox');
-      onNotify('Xbox Cloud saves loaded into Save Editor. All edits automatically sync for Send to Xbox.', 'success', 'Ready to Edit');
+      await onOpenEditorAfterLoad('xbox', preferredSlot);
+      onNotify(
+        preferredSlot
+          ? `Opened Xbox Cloud save (${preferredSlot}) in Save Editor. Edits automatically sync for Send to Xbox.`
+          : 'Xbox Cloud saves loaded into Save Editor. All edits automatically sync for Send to Xbox.',
+        'success',
+        'Ready to Edit'
+      );
     });
 
   const handleXboxUploadConfirmed = () =>
@@ -501,10 +507,10 @@ export const ConsoleTransferPanel: React.FC<ConsoleTransferPanelProps> = ({
                 type="button"
                 className="se-btn se-btn-ghost se-btn-sm"
                 disabled={!xbox?.batch || jobRunning || !!busy}
-                onClick={handleXboxOpenEditor}
+                onClick={() => handleXboxOpenEditor()}
               >
                 {busy === 'xbox-editor' ? <Loader2 size={13} className="se-spin" /> : <CheckCircle2 size={13} />}
-                Open Downloaded Saves in Editor
+                Open Latest in Editor
               </button>
               {xbox?.folder && (
                 <button
@@ -519,20 +525,36 @@ export const ConsoleTransferPanel: React.FC<ConsoleTransferPanelProps> = ({
 
             {xbox?.saves && xbox.saves.length > 0 && (
               <div className="se-backup-list">
-                {xbox.saves.map((s) => (
-                  <div key={s.container} className="se-backup-row">
-                    <div>
-                      <div className="se-backup-name">
-                        {s.title || s.slot || s.container}
-                        {typeof s.percent === 'number' && <PillBadge tone="purple">{s.percent.toFixed(1)}%</PillBadge>}
+                {xbox.saves.map((s) => {
+                  const slotKey = s.slot || s.container;
+                  return (
+                    <div key={s.container} className="se-backup-row">
+                      <div>
+                        <div className="se-backup-name">
+                          {s.title || s.slot || s.container}
+                          {typeof s.percent === 'number' && <PillBadge tone="purple">{s.percent.toFixed(1)}%</PillBadge>}
+                        </div>
+                        <div className="se-backup-meta">
+                          Container: {s.container}
+                          {s.savedAt ? ` · Saved ${new Date(s.savedAt).toLocaleString()}` : ''}
+                        </div>
                       </div>
-                      <div className="se-backup-meta">
-                        Container: {s.container}
-                        {s.savedAt ? ` · Saved ${new Date(s.savedAt).toLocaleString()}` : ''}
-                      </div>
+                      <button
+                        type="button"
+                        className="se-btn se-btn-primary se-btn-sm"
+                        disabled={!xbox?.batch || jobRunning || !!busy}
+                        onClick={() => handleXboxOpenEditor(slotKey)}
+                      >
+                        {busy === `xbox-editor-${slotKey}` ? (
+                          <Loader2 size={13} className="se-spin" />
+                        ) : (
+                          <CheckCircle2 size={13} />
+                        )}
+                        Open in Editor
+                      </button>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </section>

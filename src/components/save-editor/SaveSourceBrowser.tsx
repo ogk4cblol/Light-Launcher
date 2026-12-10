@@ -31,6 +31,7 @@ interface SaveSourceBrowserProps {
   onPickCustomDir: () => void;
   onRefreshSources: () => void;
   onOpenActiveDir: (dirPath: string) => void;
+  onOpenConsoleSync?: (tab: 'xbox' | 'ps5') => void;
 }
 
 const PLATFORM_TABS: Array<{ id: PlatformFilter; label: string }> = [
@@ -82,9 +83,15 @@ export const SaveSourceBrowser: React.FC<SaveSourceBrowserProps> = ({
   onImportExternal,
   onPickCustomDir,
   onRefreshSources,
-  onOpenActiveDir
+  onOpenActiveDir,
+  onOpenConsoleSync
 }) => {
-  const activeSource = sources.find((s) => s.id === selectedSourceId) || sources[0] || null;
+  const visibleSources = sources.filter((src) => {
+    if (platformFilter === 'all') return true;
+    if (src.platform === platformFilter) return true;
+    return src.slots.some((slot) => slot.platform === platformFilter);
+  });
+  const activeSource = visibleSources.find((s) => s.id === selectedSourceId) || visibleSources[0] || null;
   const filteredSlots = (activeSource?.slots || []).filter((slot) =>
     platformFilter === 'all' ? true : slot.platform === platformFilter
   );
@@ -142,38 +149,113 @@ export const SaveSourceBrowser: React.FC<SaveSourceBrowserProps> = ({
       {/* Console / External Import Quick Strip */}
       <div className="se-sb-import-strip">
         <span className="se-sb-strip-label">
-          <Gamepad2 size={13} /> Import external console or archive save:
+          <Gamepad2 size={13} />{' '}
+          {platformFilter === 'xbox'
+            ? 'Xbox Series actions:'
+            : platformFilter === 'ps5'
+              ? 'PlayStation 5 actions:'
+              : platformFilter === 'pcport'
+                ? 'PC Port import:'
+                : 'Import external console or archive save:'}
         </span>
-        <button type="button" className="se-sb-chip" disabled={busy} onClick={() => onImportExternal('pcport')}>
-          PC Port (.zip / ASAV)
-        </button>
-        <button type="button" className="se-sb-chip" disabled={busy} onClick={() => onImportExternal('xbox')}>
-          Xbox Series (ASAV / Container)
-        </button>
-        <button type="button" className="se-sb-chip" disabled={busy} onClick={() => onImportExternal('ps5')}>
-          PlayStation 5 (chives.dat / Slayer)
-        </button>
-        <button type="button" className="se-sb-chip" disabled={busy} onClick={() => onImportExternal(undefined)}>
-          Decrypted JSAV / Any
-        </button>
+        {(platformFilter === 'all' || platformFilter === 'pcport') && (
+          <button type="button" className="se-sb-chip" disabled={busy} onClick={() => onImportExternal('pcport')}>
+            PC Port (.zip / ASAV)
+          </button>
+        )}
+        {(platformFilter === 'all' || platformFilter === 'xbox') && (
+          <>
+            <button type="button" className="se-sb-chip" disabled={busy} onClick={() => onImportExternal('xbox')}>
+              Xbox Series (ASAV / Container)
+            </button>
+            {onOpenConsoleSync && (
+              <button
+                type="button"
+                className="se-sb-chip"
+                style={{ borderColor: 'rgba(167, 139, 250, 0.45)', color: '#e9d5ff' }}
+                disabled={busy}
+                onClick={() => onOpenConsoleSync('xbox')}
+              >
+                Xbox Live Cloud Sync →
+              </button>
+            )}
+          </>
+        )}
+        {(platformFilter === 'all' || platformFilter === 'ps5') && (
+          <>
+            <button type="button" className="se-sb-chip" disabled={busy} onClick={() => onImportExternal('ps5')}>
+              PlayStation 5 (chives.dat / Slayer)
+            </button>
+            {onOpenConsoleSync && (
+              <button
+                type="button"
+                className="se-sb-chip"
+                style={{ borderColor: 'rgba(167, 139, 250, 0.45)', color: '#e9d5ff' }}
+                disabled={busy}
+                onClick={() => onOpenConsoleSync('ps5')}
+              >
+                PS5 Data Transfer / GarlicSaves →
+              </button>
+            )}
+          </>
+        )}
+        {(platformFilter === 'all' || platformFilter === 'pcport') && (
+          <button type="button" className="se-sb-chip" disabled={busy} onClick={() => onImportExternal(undefined)}>
+            Decrypted JSAV / Any
+          </button>
+        )}
       </div>
 
       {/* Main Split: Detected Runtimes & Builds (Left) + Detected Save Slots (Right) */}
       <div className="se-sb-grid">
         <div className="se-sb-sources">
           <div className="se-sb-col-title">
-            <span>Detected Runtimes &amp; Directories ({sources.length})</span>
+            <span>
+              {platformFilter === 'xbox'
+                ? `Xbox Series Directories (${visibleSources.length})`
+                : platformFilter === 'ps5'
+                  ? `PlayStation 5 Directories (${visibleSources.length})`
+                  : platformFilter === 'pcport'
+                    ? `PC Port Runtimes & Directories (${visibleSources.length})`
+                    : `Detected Runtimes & Directories (${visibleSources.length})`}
+            </span>
           </div>
-          {sources.length === 0 ? (
+          {visibleSources.length === 0 ? (
             <div className="se-sb-empty">
-              <p>No local runtime save directories detected yet.</p>
-              <button type="button" className="se-btn se-btn-ghost se-btn-sm" onClick={onPickCustomDir}>
-                <FolderSearch size={13} /> Browse for Save Directory
-              </button>
+              <p>
+                {platformFilter === 'xbox'
+                  ? 'No local Xbox Series save folders detected yet. Pull saves directly from Xbox Live Cloud or import an Xbox save file.'
+                  : platformFilter === 'ps5'
+                    ? 'No local PlayStation 5 save folders detected yet. Pull saves via PS5 Data Transfer / GarlicSaves or import a PS5 save file.'
+                    : 'No local runtime save directories detected yet.'}
+              </p>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, justifyContent: 'center' }}>
+                {platformFilter === 'xbox' && onOpenConsoleSync && (
+                  <button
+                    type="button"
+                    className="se-btn se-btn-primary se-btn-sm"
+                    onClick={() => onOpenConsoleSync('xbox')}
+                  >
+                    <Gamepad2 size={13} /> Open Xbox Live Cloud Sync
+                  </button>
+                )}
+                {platformFilter === 'ps5' && onOpenConsoleSync && (
+                  <button
+                    type="button"
+                    className="se-btn se-btn-primary se-btn-sm"
+                    onClick={() => onOpenConsoleSync('ps5')}
+                  >
+                    <Gamepad2 size={13} /> Open PS5 Data Transfer
+                  </button>
+                )}
+                <button type="button" className="se-btn se-btn-ghost se-btn-sm" onClick={onPickCustomDir}>
+                  <FolderSearch size={13} /> Browse for Save Directory
+                </button>
+              </div>
             </div>
           ) : (
             <div className="se-sb-source-list">
-              {sources.map((src) => {
+              {visibleSources.map((src) => {
                 const selected = activeSource?.id === src.id;
                 const editableCount = src.slots.filter((s) => s.editable).length;
                 const title = src.buildLabel ? `${src.runtimeLabel} — ${src.buildLabel}` : src.runtimeLabel;

@@ -1476,10 +1476,19 @@ export const SaveEditorWorkspace: React.FC<SaveEditorWorkspaceProps> = ({ onNoti
                     return null;
                   }
                 }}
-                onOpenEditorAfterLoad={async (plat) => {
+                onOpenEditorAfterLoad={async (plat, preferredSlot) => {
                   const next = await saveEditorClient.getState();
                   setState(next);
-                  const first = next.slots[0];
+                  const chosen =
+                    (preferredSlot
+                      ? next.slots.find(
+                          (sl) =>
+                            sl.inner === preferredSlot ||
+                            sl.file === preferredSlot ||
+                            sl.file.includes(preferredSlot) ||
+                            (sl as unknown as { xboxContainer?: string }).xboxContainer === preferredSlot
+                        )
+                      : undefined) || next.slots[0];
                   setLoadedContext({
                     sourceId: plat === 'xbox' ? 'xbox-cloud' : 'ps5-console',
                     sourceLabel: plat === 'xbox' ? 'Xbox Live Cloud' : `PS5 (${next.console?.name || next.console?.host || 'Console'})`,
@@ -1492,9 +1501,9 @@ export const SaveEditorWorkspace: React.FC<SaveEditorWorkspaceProps> = ({ onNoti
                         : 'Synced with PlayStation 5 Data Transfer — edits push back to your PS5.',
                     canDirectApply: false
                   });
-                  if (first) {
-                    setActiveSlotFile(first.file);
-                    await loadSlotCore(first.file, first);
+                  if (chosen) {
+                    setActiveSlotFile(chosen.file);
+                    await loadSlotCore(chosen.file, chosen);
                     setSection('overview');
                   }
                 }}
@@ -1551,6 +1560,10 @@ export const SaveEditorWorkspace: React.FC<SaveEditorWorkspaceProps> = ({ onNoti
                 onPickCustomDir={handlePickCustomDir}
                 onRefreshSources={refreshSources}
                 onOpenActiveDir={(dir) => window.lightLauncher.openPath(dir).catch((e) => onNotify(String(e), 'error'))}
+                onOpenConsoleSync={(tab) => {
+                  setConsoleTab(tab);
+                  setSection('console');
+                }}
               />
             </div>
           ) : (
@@ -1746,6 +1759,11 @@ export const SaveEditorWorkspace: React.FC<SaveEditorWorkspaceProps> = ({ onNoti
                       onPickCustomDir={handlePickCustomDir}
                       onRefreshSources={refreshSources}
                       onOpenActiveDir={(dir) => window.lightLauncher.openPath(dir).catch((e) => onNotify(String(e), 'error'))}
+                      onOpenConsoleSync={(tab) => {
+                        setSourceModalOpen(false);
+                        setConsoleTab(tab);
+                        setSection('console');
+                      }}
                     />
                   </div>
                 </motion.div>

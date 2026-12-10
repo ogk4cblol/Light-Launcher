@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.5.5] - 2026-12-09
+
+### Improved
+- **Per-Save Open Button for Xbox Cloud Saves**: Added an **Open in Editor** button directly on every downloaded Xbox Cloud save card so you can choose the exact save slot to open (e.g. Autosave vs Manual save).
+- **Strict Platform Isolation in Save Sources & Platforms**:
+  - **PC Port** tab now shows only PC Port runtimes/directories (`LarpCity`, `LarpCity AMD`, `Darner`) and PC Port import options.
+  - **Xbox Series** tab hides PC Port & PS5 directories, shows only Xbox Series sources/import options, and provides a one-click **Open Xbox Live Cloud Sync** button.
+  - **PlayStation 5** tab hides PC Port & Xbox directories, shows only PS5 sources/import options, and provides a one-click **Open PS5 Data Transfer / GarlicSaves** button.
+
 ## [1.5.4] - 2026-12-09
 
 ### Fixed
