@@ -21,9 +21,9 @@ const channel = process.env.RELEASE_CHANNEL || (version.includes('-') ? 'beta' :
 const notesFile = process.env.RELEASE_NOTES_FILE || '';
 const releaseNotes =
   process.env.RELEASE_NOTES ||
-  (notesFile && fs.existsSync(notesFile) ? fs.readFileSync(notesFile, 'utf8') : `Light Launcher v${version} with Save Editor`);
+  (notesFile && fs.existsSync(notesFile) ? fs.readFileSync(notesFile, 'utf8') : `Light Launcher v${version}`);
 
-const preferredInstaller = 'Save-Editor-Setup.exe';
+const preferredInstaller = 'Light-Launcher-Setup.exe';
 const legacyInstaller = `Light Launcher Setup ${version}.exe`;
 const installerName = fs.existsSync(path.join(releaseDir, preferredInstaller))
   ? preferredInstaller

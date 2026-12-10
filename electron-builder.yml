@@ -27,7 +27,7 @@ win:
       arch:
         - x64
 nsis:
-  artifactName: Save-Editor-Setup.exe
+  artifactName: Light-Launcher-Setup.exe
   oneClick: false
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true

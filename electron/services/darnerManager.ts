@@ -6,7 +6,7 @@ import { DownloadManager, computeFileSha256 } from './downloadManager';
 
 export const DARNER_REPO_URL = 'https://git.gtahub.st/TrustNo1/Darner';
 export const DARNER_API_RELEASES_URL = 'https://git.gtahub.st/api/v1/repos/TrustNo1/Darner/releases';
-const USER_AGENT = 'Save-Editor-Light-Launcher/1.3.0';
+const USER_AGENT = 'Light-Launcher/1.4.0';
 
 export interface DarnerReleaseAsset {
   id: number;
@@ -397,7 +397,7 @@ export function buildDarnerUninstallPreview(installDir: string): DarnerUninstall
     preservedItems: [
       'GTA VI game files (game_scarlett_master.exe & all .rpf archives)',
       'Game saves & user configurations (%LOCALAPPDATA%\\darner\\data)',
-      'Save backups created by Save Editor',
+      'Save backups created by Light Launcher',
       'LarpCity runtime installation & saves',
       'Unrelated mods & custom configurations'
     ]

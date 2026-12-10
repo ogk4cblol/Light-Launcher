@@ -1,4 +1,4 @@
-; Light Launcher + Save Editor — Custom NSIS Installer Macros
+; Light Launcher — Custom NSIS Installer Macros
 ; Supports clean in-place upgrades (preserving all settings, saves, and backups)
 ; plus optional online update check against https://srv1693341.hstgr.cloud/api/v1/updates
 ; with /NOUPDATECHECK loop protection and automatic offline fallback.

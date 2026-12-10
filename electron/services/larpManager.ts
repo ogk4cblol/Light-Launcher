@@ -184,7 +184,7 @@ export function buildLarpUninstallPreview(larpDir: string): LarpUninstallPreview
     preservedItems: [
       'Game saves & title data (data\\7952987A\\saves)',
       'User configuration files (options.ini, controls.ini, user.env, profiles\\)',
-      'Save backups created by Save Editor',
+      'Save backups created by Light Launcher',
       'GTA VI game files & .rpf archives',
       'Darner runtime & unrelated mods'
     ]

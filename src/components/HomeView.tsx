@@ -17,19 +17,25 @@ import {
   Sparkles,
   Loader2,
   Gamepad2,
-  Check
+  Check,
+  SlidersHorizontal
 } from 'lucide-react';
-import { ConsolePreset, InstallPlan, LauncherStateSnapshot } from '../../electron/services/types';
+import { ConsolePreset, InstallPlan, LauncherStateSnapshot, RuntimeId } from '../../electron/services/types';
 import { DROPDOWN_VARIANTS, HERO_ITEM, HERO_STAGGER } from '../lib/motion';
 import { GtaViLogo } from './GtaViLogo';
+import { DarnerIcon, LarpIcon, RuntimeInspection } from './RuntimeManagerPanel';
 
 interface HomeViewProps {
   state: LauncherStateSnapshot;
   pendingUpdate: InstallPlan | null;
+  runtimeInspection: RuntimeInspection | null;
+  runtimeBusy: boolean;
   onPrimaryAction: () => void;
   onLaunchWithoutMods: () => void;
   onStopGame: () => void;
   onSelectConsole: (preset: ConsolePreset) => void;
+  onSelectRuntime: (runtime: RuntimeId) => void;
+  onOpenRuntimeManager: () => void;
   onOpenShortcut: (kind: 'game' | 'package' | 'saves' | 'config') => void;
   onVerify: () => void;
   onCheckUpdates: () => void;
@@ -57,10 +63,14 @@ function formatSpeed(bps: number): string {
 export const HomeView: React.FC<HomeViewProps> = ({
   state,
   pendingUpdate,
+  runtimeInspection,
+  runtimeBusy,
   onPrimaryAction,
   onLaunchWithoutMods,
   onStopGame,
   onSelectConsole,
+  onSelectRuntime,
+  onOpenRuntimeManager,
   onOpenShortcut,
   onVerify,
   onCheckUpdates,
@@ -70,13 +80,16 @@ export const HomeView: React.FC<HomeViewProps> = ({
 }) => {
   const [menuOpen, setMenuOpen] = useState(false);
   const [consoleOpen, setConsoleOpen] = useState(false);
+  const [runtimeOpen, setRuntimeOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   const consoleRef = useRef<HTMLDivElement>(null);
+  const runtimeRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const onDocClick = (e: MouseEvent) => {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) setMenuOpen(false);
       if (consoleRef.current && !consoleRef.current.contains(e.target as Node)) setConsoleOpen(false);
+      if (runtimeRef.current && !runtimeRef.current.contains(e.target as Node)) setRuntimeOpen(false);
     };
     document.addEventListener('mousedown', onDocClick);
     return () => document.removeEventListener('mousedown', onDocClick);
@@ -84,23 +97,57 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
   const { settings, hardware, gameValidation, runtimeValid, runtimeVersion, gameRunning, gameLaunching, menyoo } =
     state;
+  const activeRuntime: RuntimeId = settings.activeRuntime || 'larpcity';
 
-  let primaryLabel = 'PLAY';
+  const darner = runtimeInspection?.darner;
+  const larp = runtimeInspection?.larp;
+
+  const darnerInstalled = Boolean(darner?.status.installed);
+  const darnerValid = Boolean(darner?.status.valid);
+  const darnerOutdated = Boolean(darner?.updateAvailable);
+
+  const larpInstalled = Boolean(larp?.installed ?? (runtimeValid || Boolean(settings.larpDir)));
+  const larpValid = Boolean(larp?.valid ?? runtimeValid);
+  const larpOutdated = Boolean(
+    (larp?.updateAvailable && larp?.plan.resolvable) ||
+      (pendingUpdate && pendingUpdate.resolvable && pendingUpdate.targetVersion !== runtimeVersion)
+  );
+
+  const selectedInstalled = activeRuntime === 'darner' ? darnerInstalled : larpInstalled;
+  const selectedValid = activeRuntime === 'darner' ? darnerValid : larpValid;
+  const selectedOutdated = activeRuntime === 'darner' ? darnerOutdated : larpOutdated;
+  const selectedInstalledVer =
+    activeRuntime === 'darner'
+      ? darner?.status.installedVersion || (darnerInstalled ? 'External build' : 'Not installed')
+      : larp?.installedVersion || runtimeVersion || (larpInstalled ? 'Detected' : 'Not installed');
+  const selectedLatestVer =
+    activeRuntime === 'darner'
+      ? darner?.latestRelease?.tagName || 'Checking...'
+      : larp?.latestVersion || pendingUpdate?.targetVersion || 'Checking...';
+  const selectedDir =
+    activeRuntime === 'darner'
+      ? darner?.status.installDir || settings.darnerDir || 'Auto-resolved'
+      : larp?.installDir || settings.larpDir || 'Not configured';
+
+  let primaryLabel = activeRuntime === 'darner' ? 'PLAY (DARNER)' : 'PLAY';
   let primaryClass = 'play-btn';
   if (gameRunning) {
     primaryLabel = 'RUNNING';
     primaryClass = 'play-btn running';
-  } else if (gameLaunching) {
-    primaryLabel = 'LAUNCHING';
+  } else if (gameLaunching || runtimeBusy) {
+    primaryLabel = runtimeBusy ? 'WORKING...' : 'LAUNCHING';
     primaryClass = 'play-btn';
   } else if (!gameValidation.valid) {
     primaryLabel = 'LOCATE GAME';
     primaryClass = 'play-btn repair';
-  } else if (!runtimeValid) {
-    primaryLabel = settings.larpDir ? 'REPAIR' : 'INSTALL';
+  } else if (!selectedInstalled) {
+    primaryLabel = activeRuntime === 'darner' ? 'INSTALL DARNER' : 'INSTALL LARPCITY';
     primaryClass = 'play-btn update';
-  } else if (pendingUpdate && pendingUpdate.resolvable) {
-    primaryLabel = 'UPDATE';
+  } else if (!selectedValid) {
+    primaryLabel = activeRuntime === 'darner' ? 'REPAIR DARNER' : 'REPAIR LARPCITY';
+    primaryClass = 'play-btn repair';
+  } else if (selectedOutdated) {
+    primaryLabel = activeRuntime === 'darner' ? 'UPDATE DARNER' : 'UPDATE LARPCITY';
     primaryClass = 'play-btn update';
   }
 
@@ -115,40 +162,47 @@ export const HomeView: React.FC<HomeViewProps> = ({
     (d) => d.status === 'downloading' || d.status === 'verifying' || d.status === 'extracting'
   );
 
-  const isReady = gameValidation.valid && runtimeValid;
+  const isReady = gameValidation.valid && selectedValid;
 
   return (
-    <motion.div
-      className="home-hero"
-      variants={HERO_STAGGER}
-      initial="hidden"
-      animate="show"
-    >
-      {/* Clean transparent GTA VI logo — no square cover box duplication */}
+    <motion.div className="home-hero" variants={HERO_STAGGER} initial="hidden" animate="show">
+      {/* Clean transparent GTA VI logo */}
       <motion.div className="game-logo-box" variants={HERO_ITEM}>
         <GtaViLogo />
       </motion.div>
 
-      {/* Play + Three-dot row */}
+      {/* Play + Manage Runtime + Three-dot row */}
       <motion.div className="play-row" ref={menuRef} variants={HERO_ITEM}>
         <motion.button
           className={primaryClass}
-          disabled={gameLaunching}
+          disabled={gameLaunching || runtimeBusy}
           whileHover={{ y: -1 }}
           whileTap={{ scale: 0.975 }}
           onClick={gameRunning ? onStopGame : onPrimaryAction}
           title={gameRunning ? 'Click to stop GTA VI' : primaryLabel}
         >
-          {gameLaunching ? (
+          {gameLaunching || runtimeBusy ? (
             <Loader2 size={17} className="spin" />
           ) : gameRunning ? (
             <Square size={15} fill="currentColor" />
-          ) : primaryLabel === 'UPDATE' || primaryLabel === 'INSTALL' ? (
+          ) : primaryLabel.startsWith('UPDATE') || primaryLabel.startsWith('INSTALL') ? (
             <Download size={16} />
+          ) : primaryLabel.startsWith('REPAIR') ? (
+            <Wrench size={16} />
           ) : (
             <Play size={16} fill="currentColor" />
           )}
           <span>{primaryLabel}</span>
+        </motion.button>
+
+        <motion.button
+          className="more-btn rt-manage-trigger"
+          whileHover={{ y: -1 }}
+          whileTap={{ scale: 0.96 }}
+          onClick={onOpenRuntimeManager}
+          title="Manage LarpCity & Darner Runtimes"
+        >
+          <SlidersHorizontal size={16} />
         </motion.button>
 
         <motion.button
@@ -170,27 +224,54 @@ export const HomeView: React.FC<HomeViewProps> = ({
               animate="animate"
               exit="exit"
             >
+              <button
+                className="dropdown-item"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onOpenRuntimeManager();
+                }}
+              >
+                <SlidersHorizontal size={14} /> Manage Runtimes (LarpCity &amp; Darner)
+              </button>
+              <button
+                className="dropdown-item"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onCheckUpdates();
+                }}
+              >
+                <RefreshCw size={14} /> Check for runtime updates
+              </button>
+              <button
+                className="dropdown-item"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onVerify();
+                }}
+              >
+                <ShieldCheck size={14} /> Verify installation
+              </button>
+              <button
+                className="dropdown-item"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onOpenVersionsModal();
+                }}
+              >
+                <Layers size={14} /> Manage LarpCity versions
+              </button>
+              <div style={{ height: 1, background: 'rgba(255,255,255,0.08)', margin: '5px 0' }} />
               <button className="dropdown-item" onClick={() => { setMenuOpen(false); onOpenShortcut('game'); }}>
                 <FolderOpen size={14} /> Open game directory
               </button>
               <button className="dropdown-item" onClick={() => { setMenuOpen(false); onOpenShortcut('package'); }}>
-                <FolderOpen size={14} /> Open package directory
+                <FolderOpen size={14} /> Open runtime directory
               </button>
               <button className="dropdown-item" onClick={() => { setMenuOpen(false); onOpenShortcut('saves'); }}>
                 <Save size={14} /> Open saves directory
               </button>
               <button className="dropdown-item" onClick={() => { setMenuOpen(false); onOpenShortcut('config'); }}>
                 <Settings size={14} /> Open runtime configuration
-              </button>
-              <div style={{ height: 1, background: 'rgba(255,255,255,0.08)', margin: '5px 0' }} />
-              <button className="dropdown-item" onClick={() => { setMenuOpen(false); onVerify(); }}>
-                <ShieldCheck size={14} /> Verify installation
-              </button>
-              <button className="dropdown-item" onClick={() => { setMenuOpen(false); onCheckUpdates(); }}>
-                <RefreshCw size={14} /> Check for updates
-              </button>
-              <button className="dropdown-item" onClick={() => { setMenuOpen(false); onOpenVersionsModal(); }}>
-                <Layers size={14} /> Manage installed versions
               </button>
               <button className="dropdown-item" onClick={() => { setMenuOpen(false); onBackupNow(); }}>
                 <Save size={14} /> Create save backup
@@ -201,15 +282,21 @@ export const HomeView: React.FC<HomeViewProps> = ({
               <div style={{ height: 1, background: 'rgba(255,255,255,0.08)', margin: '5px 0' }} />
               <button
                 className="dropdown-item"
-                disabled={!isReady || gameRunning}
-                onClick={() => { setMenuOpen(false); onLaunchWithoutMods(); }}
+                disabled={!isReady || gameRunning || activeRuntime !== 'larpcity'}
+                onClick={() => {
+                  setMenuOpen(false);
+                  onLaunchWithoutMods();
+                }}
               >
                 <Play size={14} /> Launch without managed mods
               </button>
               {gameRunning && (
                 <button
                   className="dropdown-item danger"
-                  onClick={() => { setMenuOpen(false); onStopGame(); }}
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onStopGame();
+                  }}
                 >
                   <Square size={14} /> Stop game (unsaved progress lost)
                 </button>
@@ -219,87 +306,187 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </AnimatePresence>
       </motion.div>
 
-      {/* Console Selector */}
-      <motion.div className="console-box" ref={consoleRef} variants={HERO_ITEM}>
-        <button className="console-trigger" onClick={() => setConsoleOpen((v) => !v)}>
-          <div>
-            <span className="console-label">CONSOLE</span>
-            <span className="console-value">
-              <Gamepad2 size={14} color="rgba(255,255,255,0.75)" />
-              {settings.consolePreset === 'series-s' ? 'Xbox Series S' : 'Xbox Series X'}
-            </span>
-          </div>
-          <motion.span
-            animate={{ rotate: consoleOpen ? 180 : 0 }}
-            transition={{ duration: 0.16 }}
-            style={{ display: 'inline-flex' }}
-          >
-            <ChevronDown size={16} color="rgba(255,255,255,0.68)" />
-          </motion.span>
-        </button>
-
-        <AnimatePresence>
-          {consoleOpen && (
-            <motion.div
-              className="console-menu"
-              variants={DROPDOWN_VARIANTS}
-              initial="initial"
-              animate="animate"
-              exit="exit"
+      {/* Runtime + Console Selectors Side-by-Side */}
+      <motion.div className="hero-selectors-row" variants={HERO_ITEM}>
+        {/* Runtime Selector */}
+        <div className="console-box" ref={runtimeRef}>
+          <button className="console-trigger" onClick={() => setRuntimeOpen((v) => !v)}>
+            <div>
+              <span className="console-label">RUNTIME</span>
+              <span className="console-value">
+                {activeRuntime === 'darner' ? <DarnerIcon size={16} /> : <LarpIcon size={16} />}
+                <span>{activeRuntime === 'darner' ? 'Darner' : 'LarpCity'}</span>
+              </span>
+            </div>
+            <motion.span
+              animate={{ rotate: runtimeOpen ? 180 : 0 }}
+              transition={{ duration: 0.16 }}
+              style={{ display: 'inline-flex' }}
             >
-              <button
-                className={`console-option ${settings.consolePreset === 'series-x' ? 'selected' : ''}`}
-                onClick={() => { setConsoleOpen(false); onSelectConsole('series-x'); }}
+              <ChevronDown size={16} color="rgba(255,255,255,0.68)" />
+            </motion.span>
+          </button>
+
+          <AnimatePresence>
+            {runtimeOpen && (
+              <motion.div
+                className="console-menu"
+                variants={DROPDOWN_VARIANTS}
+                initial="initial"
+                animate="animate"
+                exit="exit"
               >
-                <span style={{ fontWeight: 600, fontSize: 13, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span>Xbox Series X {hardware.recommendedConsole === 'series-x' ? '· Recommended' : ''}</span>
-                  {settings.consolePreset === 'series-x' && <Check size={14} color="#86efac" />}
-                </span>
-                <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
-                  Highest visual preset · 6236 MB default budget · 12+ GB VRAM
-                </span>
-              </button>
-              <button
-                className={`console-option ${settings.consolePreset === 'series-s' ? 'selected' : ''}`}
-                onClick={() => { setConsoleOpen(false); onSelectConsole('series-s'); }}
+                <button
+                  className={`console-option ${activeRuntime === 'larpcity' ? 'selected' : ''}`}
+                  onClick={() => {
+                    setRuntimeOpen(false);
+                    onSelectRuntime('larpcity');
+                  }}
+                >
+                  <span style={{ fontWeight: 600, fontSize: 13, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+                      <LarpIcon size={17} /> LarpCity
+                    </span>
+                    {activeRuntime === 'larpcity' && <Check size={14} color="#86efac" />}
+                  </span>
+                  <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                    {larpValid ? `Installed ${larp?.installedVersion || runtimeVersion || 'Ready'}` : 'Not installed'} ·
+                    Latest {larp?.latestVersion || 'GitHub'}
+                  </span>
+                </button>
+                <button
+                  className={`console-option ${activeRuntime === 'darner' ? 'selected' : ''}`}
+                  onClick={() => {
+                    setRuntimeOpen(false);
+                    onSelectRuntime('darner');
+                  }}
+                >
+                  <span style={{ fontWeight: 600, fontSize: 13, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+                      <DarnerIcon size={17} /> Darner
+                    </span>
+                    {activeRuntime === 'darner' && <Check size={14} color="#86efac" />}
+                  </span>
+                  <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                    {darnerValid ? `Installed ${darner?.status.installedVersion || 'External'}` : 'Not installed'} ·
+                    Latest {darner?.latestRelease?.tagName || 'gtahub.st'}
+                  </span>
+                </button>
+                <div style={{ height: 1, background: 'rgba(255,255,255,0.08)', margin: '5px 0' }} />
+                <button
+                  className="console-option"
+                  onClick={() => {
+                    setRuntimeOpen(false);
+                    onOpenRuntimeManager();
+                  }}
+                >
+                  <span style={{ fontWeight: 600, fontSize: 12.5, color: '#c4b5fd', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    <SlidersHorizontal size={13} /> Open Runtime Manager (Install / Update / Repair / Uninstall)
+                  </span>
+                </button>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+
+        {/* Console Selector */}
+        <div className="console-box" ref={consoleRef}>
+          <button className="console-trigger" onClick={() => setConsoleOpen((v) => !v)}>
+            <div>
+              <span className="console-label">CONSOLE</span>
+              <span className="console-value">
+                <Gamepad2 size={14} color="rgba(255,255,255,0.75)" />
+                {settings.consolePreset === 'series-s' ? 'Xbox Series S' : 'Xbox Series X'}
+              </span>
+            </div>
+            <motion.span
+              animate={{ rotate: consoleOpen ? 180 : 0 }}
+              transition={{ duration: 0.16 }}
+              style={{ display: 'inline-flex' }}
+            >
+              <ChevronDown size={16} color="rgba(255,255,255,0.68)" />
+            </motion.span>
+          </button>
+
+          <AnimatePresence>
+            {consoleOpen && (
+              <motion.div
+                className="console-menu"
+                variants={DROPDOWN_VARIANTS}
+                initial="initial"
+                animate="animate"
+                exit="exit"
               >
-                <span style={{ fontWeight: 600, fontSize: 13, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span>Xbox Series S {hardware.recommendedConsole === 'series-s' ? '· Recommended' : ''}</span>
-                  {settings.consolePreset === 'series-s' && <Check size={14} color="#86efac" />}
-                </span>
-                <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
-                  Lighter VRAM preset · 3977 MB default budget · Best for 6–12 GB VRAM
-                </span>
-              </button>
-            </motion.div>
-          )}
-        </AnimatePresence>
+                <button
+                  className={`console-option ${settings.consolePreset === 'series-x' ? 'selected' : ''}`}
+                  onClick={() => {
+                    setConsoleOpen(false);
+                    onSelectConsole('series-x');
+                  }}
+                >
+                  <span style={{ fontWeight: 600, fontSize: 13, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span>Xbox Series X {hardware.recommendedConsole === 'series-x' ? '· Recommended' : ''}</span>
+                    {settings.consolePreset === 'series-x' && <Check size={14} color="#86efac" />}
+                  </span>
+                  <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                    Highest visual preset · 6236 MB default budget · 12+ GB VRAM
+                  </span>
+                </button>
+                <button
+                  className={`console-option ${settings.consolePreset === 'series-s' ? 'selected' : ''}`}
+                  onClick={() => {
+                    setConsoleOpen(false);
+                    onSelectConsole('series-s');
+                  }}
+                >
+                  <span style={{ fontWeight: 600, fontSize: 13, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span>Xbox Series S {hardware.recommendedConsole === 'series-s' ? '· Recommended' : ''}</span>
+                    {settings.consolePreset === 'series-s' && <Check size={14} color="#86efac" />}
+                  </span>
+                  <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                    Lighter VRAM preset · 3977 MB default budget · Best for 6–12 GB VRAM
+                  </span>
+                </button>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
       </motion.div>
 
-      {/* Clean Status & Hardware Information */}
+      {/* Clean Status, Selected Runtime Details & Hardware Info */}
       <motion.div className="meta-lines" variants={HERO_ITEM}>
         <div className="meta-primary">
           {settings.frameRate} fps &nbsp;·&nbsp; {budgetLabel}
         </div>
         <div className="meta-status-row">
-          <span className={`status-dot ${isReady ? 'ok' : 'warn'}`} />
+          <span className={`status-dot ${isReady && !selectedOutdated ? 'ok' : 'warn'}`} />
           <span>
             {gameRunning
               ? 'Game is running'
               : !gameValidation.valid
                 ? 'Game directory required'
-                : !runtimeValid
-                  ? 'LarpCity runtime required'
-                  : 'Ready to play'}
+                : !selectedInstalled
+                  ? `${activeRuntime === 'darner' ? 'Darner' : 'LarpCity'} not installed`
+                  : !selectedValid
+                    ? `${activeRuntime === 'darner' ? 'Darner' : 'LarpCity'} installation incomplete`
+                    : selectedOutdated
+                      ? `Update available (${selectedInstalledVer} → ${selectedLatestVer})`
+                      : `Ready to play via ${activeRuntime === 'darner' ? 'Darner' : 'LarpCity'}`}
           </span>
         </div>
-        <div className="meta-path" title={settings.gameDir || 'Game folder not configured'}>
-          Game: {settings.gameDir || 'Not selected'}
+        <div className="meta-path" title={selectedDir}>
+          Runtime: {selectedDir}
         </div>
         <div className="status-strip">
-          <span className={`pill ${runtimeValid ? 'ok' : 'warn'}`} title={settings.larpDir || 'No runtime installed'}>
-            LarpCity {runtimeValid ? runtimeVersion || 'Ready' : 'Missing'}
-          </span>
+          <button
+            type="button"
+            className={`pill pill-btn ${selectedValid ? 'ok' : 'warn'}`}
+            onClick={onOpenRuntimeManager}
+            title="Open Runtime Manager"
+          >
+            {activeRuntime === 'darner' ? 'Darner' : 'LarpCity'} {selectedInstalledVer}
+            {selectedOutdated ? ` · New ${selectedLatestVer}` : ''}
+          </button>
           <span className="pill" title={menyoo.installed ? `Hotkey: ${menyoo.openKey}` : 'Install from MODS tab'}>
             <Sparkles size={11} />
             Menyoo {menyoo.installed ? (menyoo.enabled ? 'Active' : 'Disabled') : 'Off'}
@@ -319,7 +506,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
             initial={{ opacity: 0, y: 8 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 6 }}
-            style={{ padding: '11px 14px', marginBottom: 14, width: 340 }}
+            style={{ padding: '11px 14px', marginBottom: 14, width: 380 }}
           >
             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 5 }}>
               <span style={{ fontWeight: 600 }}>{activeDownload.label}</span>

@@ -1,5 +1,5 @@
 [Unit]
-Description=Light Launcher & Save Editor Update API
+Description=Light Launcher Update API
 After=network-online.target
 Wants=network-online.target
 

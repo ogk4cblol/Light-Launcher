@@ -68,17 +68,22 @@ const api = {
   renameBackup: (zipPath: string, newName: string) => ipcRenderer.invoke('saves:rename-backup', zipPath, newName),
   deleteSave: (containerPath: string) => ipcRenderer.invoke('saves:delete', containerPath),
 
-  // Save Editor (Headless Save Engine + Native PC Save Bridge)
+  // Save Editor (Headless Save Engine + Multi-Runtime / Multi-Platform Save Bridge)
+  saveEditorDiscoverSources: () => ipcRenderer.invoke('save-editor:discover-sources'),
+  saveEditorPickSaveDir: () => ipcRenderer.invoke('save-editor:pick-save-dir'),
   saveGarageStatus: () => ipcRenderer.invoke('save-garage:status'),
   saveGarageStart: () => ipcRenderer.invoke('save-garage:start'),
   saveGarageStop: () => ipcRenderer.invoke('save-garage:stop'),
   saveGarageRestart: () => ipcRenderer.invoke('save-garage:restart'),
-  saveGarageInspectPc: () => ipcRenderer.invoke('save-garage:inspect-pc'),
-  saveGarageLoadPc: (slot?: string) => ipcRenderer.invoke('save-garage:load-pc', slot),
-  saveGarageApplyPc: (targetSlot?: string) => ipcRenderer.invoke('save-garage:apply-pc', targetSlot),
+  saveGarageInspectPc: (overrideSaveRoot?: string) => ipcRenderer.invoke('save-garage:inspect-pc', overrideSaveRoot),
+  saveGarageLoadPc: (arg?: string | { slot?: string; saveRoot?: string; runtimeLabel?: string }) =>
+    ipcRenderer.invoke('save-garage:load-pc', arg),
+  saveGarageApplyPc: (arg?: string | { targetSlot?: string; saveRoot?: string; runtimeLabel?: string }) =>
+    ipcRenderer.invoke('save-garage:apply-pc', arg),
   saveEditorApi: <T = unknown>(method: 'GET' | 'POST', endpoint: string, body?: unknown): Promise<{ statusCode: number; data: T }> =>
     ipcRenderer.invoke('save-editor:api', method, endpoint, body),
-  saveEditorImportFile: (filePath?: string) => ipcRenderer.invoke('save-editor:import-file', filePath),
+  saveEditorImportFile: (filePath?: string, preferredPlatform?: 'pcport' | 'xbox' | 'ps5') =>
+    ipcRenderer.invoke('save-editor:import-file', filePath, preferredPlatform),
   saveEditorExportFile: (target: 'pcport' | 'xbox' | 'ps5-file' | 'ps5-container', targetSlot?: string) =>
     ipcRenderer.invoke('save-editor:export-file', target, targetSlot),
 
@@ -112,6 +117,11 @@ const api = {
   getLogs: () => ipcRenderer.invoke('logs:get'),
   clearLogs: () => ipcRenderer.invoke('logs:clear'),
   getCrashes: () => ipcRenderer.invoke('crashes:get'),
+  refreshCrashes: () => ipcRenderer.invoke('crashes:refresh'),
+  deleteCrash: (id: string) => ipcRenderer.invoke('crashes:delete', id),
+  clearAllCrashes: (clearRuntimeCrashLogs?: boolean) => ipcRenderer.invoke('crashes:clear-all', clearRuntimeCrashLogs),
+  exportSingleCrash: (id: string) => ipcRenderer.invoke('crashes:export-one', id),
+  openCrashDir: () => ipcRenderer.invoke('crashes:open-dir'),
   exportDiagnostics: () => ipcRenderer.invoke('diagnostics:export'),
 
   // Push events

@@ -67,7 +67,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <div>
           <h1 className="page-title">Settings</h1>
           <p className="page-subtitle">
-            Configure Save Editor preferences, LarpCity graphics files, backups, and automatic signed updates.
+            Configure Light Launcher preferences, runtime paths, graphics files, backups, and automatic signed updates.
           </p>
         </div>
       </div>
@@ -362,7 +362,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div className="panel" style={{ marginBottom: 14 }}>
             <div className="panel-header" style={{ marginBottom: 12 }}>
               <div>
-                <h2 className="panel-title">Save Editor &amp; Light Launcher Updates</h2>
+                <h2 className="panel-title">Light Launcher Updates</h2>
                 <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
                   Signed Ed25519 updates via VPS API ({s.launcherUpdateServerUrl || 'https://srv1693341.hstgr.cloud'}) + GitHub Releases
                 </div>
@@ -725,7 +725,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </button>
           </div>
           <div style={{ marginTop: 18, fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.6 }}>
-            <strong>Save Editor &amp; Light Launcher v{state.appVersion}</strong> · Original Studio UI · Signed HTTPS Updates
+            <strong>Light Launcher v{state.appVersion}</strong> · Signed HTTPS Updates · Integrated Save Editor
           </div>
         </div>
       )}
@@ -735,9 +735,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 14 }}>
             <ShieldCheck size={22} style={{ color: 'var(--se-accent-light)' }} />
             <div>
-              <div style={{ fontSize: 17, fontWeight: 700 }}>Save Editor &amp; Light Launcher v{state.appVersion}</div>
+              <div style={{ fontSize: 17, fontWeight: 700 }}>Light Launcher v{state.appVersion}</div>
               <div style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>
-                Original desktop Save Editor studio, PC save manager, and GTA VI launcher
+                Windows desktop launcher for GTA VI with LarpCity &amp; Darner runtime management, mod tools, and integrated Save Editor
               </div>
             </div>
           </div>

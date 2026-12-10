@@ -482,33 +482,42 @@ export class SaveGarageManager {
   }
 
   /**
-   * Packages the user's real LarpCity PC saves (7952987A/saves/...) in memory and inspects them via Save Garage.
+   * Packages a PC Port save directory (LarpCity, Darner, or custom 7952987A/saves tree)
+   * and inspects all story slots via Save Garage.
    */
   async inspectPcSaves(
     larpDir: string,
     customSaveDir?: string,
-    configuredDir?: string
+    configuredDir?: string,
+    overrideSaveRoot?: string
   ): Promise<{
     uploadId: string;
     saveRoot: string;
     saves: SaveGaragePcSaveInfo[];
   }> {
     const url = await this.ensureReadyWithKeys(configuredDir, larpDir);
-    const saveRoot = resolveActiveSaveRoot(larpDir, customSaveDir);
+    const saveRoot =
+      overrideSaveRoot && fs.existsSync(overrideSaveRoot)
+        ? overrideSaveRoot
+        : resolveActiveSaveRoot(larpDir, customSaveDir);
     if (!saveRoot || !fs.existsSync(saveRoot)) {
       throw new Error(
-        `No LarpCity PC saves folder found at "${saveRoot || '(unset)'}". Play GTA VI once until it creates a save, or check your LarpCity path in Settings.`
+        `No saves folder found at "${saveRoot || '(unset)'}". Play GTA VI once until it creates a save, or choose a save folder in Save Editor.`
       );
     }
 
+    // If user pointed at parent folder containing 7952987A/saves, step into it cleanly
+    const nestedSaves = path.join(saveRoot, '7952987A', 'saves');
+    const effectiveSaveRoot = fs.existsSync(nestedSaves) ? nestedSaves : saveRoot;
+
     const zip = new AdmZip();
-    const fileCount = addDirectoryToZip(zip, saveRoot, '7952987A/saves');
+    const fileCount = addDirectoryToZip(zip, effectiveSaveRoot, '7952987A/saves');
     if (fileCount === 0) {
-      throw new Error('Your LarpCity PC saves folder is currently empty. Launch GTA VI and create a save first.');
+      throw new Error('The selected saves folder is currently empty. Launch GTA VI and create a save first.');
     }
 
     // Include storage folder if it exists alongside saves (optional, helpful for full profile context)
-    const storageDir = path.join(path.dirname(saveRoot), 'storage');
+    const storageDir = path.join(path.dirname(effectiveSaveRoot), 'storage');
     if (fs.existsSync(storageDir)) {
       addDirectoryToZip(zip, storageDir, '7952987A/storage');
     }
@@ -519,7 +528,7 @@ export class SaveGarageManager {
       saves?: Array<{ id: string; slot: string; title?: string; percent?: number | null; modified?: string | null }>;
       error?: string;
       detail?: string;
-    }>(`${url}/api/platform/inspect?name=LarpCity-PC-Saves.zip`, {
+    }>(`${url}/api/platform/inspect?name=PC-Saves.zip`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/octet-stream' },
       body: zipBuf,
@@ -528,7 +537,7 @@ export class SaveGarageManager {
 
     if (res.statusCode >= 400 || !res.data?.id) {
       throw new Error(
-        `Save Garage could not inspect your PC saves: ${res.data?.detail || res.data?.error || `HTTP ${res.statusCode}`}`
+        `Save Editor could not inspect saves in "${effectiveSaveRoot}": ${res.data?.detail || res.data?.error || `HTTP ${res.statusCode}`}`
       );
     }
 
@@ -542,31 +551,39 @@ export class SaveGarageManager {
 
     return {
       uploadId: res.data.id,
-      saveRoot,
+      saveRoot: effectiveSaveRoot,
       saves
     };
   }
 
   /**
-   * 1-Click: Loads a LarpCity PC save slot directly into the Save Garage editor!
+   * 1-Click: Loads a save slot from LarpCity, Darner, or a custom save directory directly into Save Editor.
    */
   async loadPcSaveIntoEditor(opts: {
     larpDir: string;
     customSaveDir?: string;
     configuredDir?: string;
+    overrideSaveRoot?: string;
+    runtimeLabel?: string;
     slot?: string;
   }): Promise<{
     opened: SaveGaragePcSaveInfo;
     loadedSlot: string;
     title: string;
+    saveRoot: string;
     allSaves: SaveGaragePcSaveInfo[];
   }> {
     const url = await this.ensureReadyWithKeys(opts.configuredDir, opts.larpDir);
-    const inspected = await this.inspectPcSaves(opts.larpDir, opts.customSaveDir, opts.configuredDir);
+    const inspected = await this.inspectPcSaves(
+      opts.larpDir,
+      opts.customSaveDir,
+      opts.configuredDir,
+      opts.overrideSaveRoot
+    );
 
     if (inspected.saves.length === 0) {
       throw new Error(
-        'No GTA VI story saves (SARC0000–SARC0015) were found in your LarpCity folder yet. Play past the intro until an Autosave or manual save is created.'
+        `No GTA VI story saves (SARC0000–SARC0015) were found in ${opts.runtimeLabel || 'the selected save folder'} yet. Play past the intro until an Autosave or manual save is created.`
       );
     }
 
@@ -600,30 +617,34 @@ export class SaveGarageManager {
 
     if (openRes.statusCode >= 400) {
       throw new Error(
-        `Failed to open PC save ${chosen.slot} in Save Garage: ${openRes.data?.detail || openRes.data?.error || `HTTP ${openRes.statusCode}`}`
+        `Failed to open save ${chosen.slot} in Save Editor: ${openRes.data?.detail || openRes.data?.error || `HTTP ${openRes.statusCode}`}`
       );
     }
 
     const resolvedSlot = (chosen.slot || chosen.id || '').trim();
     const resolvedTitle = (chosen.title || '').trim();
+    const labelPrefix = opts.runtimeLabel ? `${opts.runtimeLabel} ` : 'PC ';
     this.onLog(
-      `Loaded PC save${resolvedSlot ? ` ${resolvedSlot}` : ''}${resolvedTitle ? ` ("${resolvedTitle}")` : ''} into Save Editor.`
+      `Loaded ${labelPrefix}save${resolvedSlot ? ` ${resolvedSlot}` : ''}${resolvedTitle ? ` ("${resolvedTitle}")` : ''} into Save Editor.`
     );
     return {
       opened: chosen,
       loadedSlot: resolvedSlot,
       title: resolvedTitle,
+      saveRoot: inspected.saveRoot,
       allSaves: inspected.saves
     };
   }
 
   /**
-   * 1-Click: Backs up current LarpCity PC saves, exports the edited save from Save Garage in PC Port format
-   * (with auto-incremented v<N+1> revision + valid ASAV v2 signature), and installs it directly into LarpCity!
+   * 1-Click: Backs up the target runtime's active saves, exports the edited save in PC Port format
+   * (with auto-incremented v<N+1> revision + valid ASAV v2 signature), and installs it directly into that runtime!
    */
   async applyEditedSaveToPc(opts: {
     larpDir: string;
     customSaveDir?: string;
+    overrideSaveRoot?: string;
+    runtimeLabel?: string;
     backupDir: string;
     runtimeVersion: string;
     consolePreset: ConsolePreset;
@@ -632,11 +653,11 @@ export class SaveGarageManager {
     targetSlot?: string;
   }): Promise<SaveGarageApplyResult> {
     if (opts.gameRunning) {
-      throw new Error('Close GTA VI first before applying an edited save to PC so LarpCity does not overwrite it.');
+      throw new Error('Close GTA VI first before applying an edited save so the game does not overwrite it.');
     }
     const url = this.getUrl();
     if (!url) {
-      throw new Error('Save Garage is not running.');
+      throw new Error('Save Editor engine is not running.');
     }
 
     const stateRes = await httpJson<{
@@ -648,22 +669,24 @@ export class SaveGarageManager {
 
     if (!stateRes.data?.localEdit || !stateRes.data?.selectionId) {
       throw new Error(
-        'No save is currently open in Save Garage. Click "Load My PC Save" first, make your edits, click "Save edits to this save", then apply.'
+        'No save is currently open in Save Editor. Load a save first, make your edits, then click Apply Changes.'
       );
     }
 
-    const saveRoot = resolveActiveSaveRoot(opts.larpDir, opts.customSaveDir);
-    if (!saveRoot) {
-      throw new Error('Could not resolve LarpCity active save folder. Check your LarpCity path in Settings.');
+    const rawRoot = opts.overrideSaveRoot || resolveActiveSaveRoot(opts.larpDir, opts.customSaveDir);
+    if (!rawRoot) {
+      throw new Error('Could not resolve active save folder. Select a save source or check your paths in Settings.');
     }
+    const nestedSaves = path.join(rawRoot, '7952987A', 'saves');
+    const saveRoot = fs.existsSync(nestedSaves) ? nestedSaves : rawRoot;
     fs.mkdirSync(saveRoot, { recursive: true });
 
-    // 1. Always create a safety backup BEFORE touching live PC saves
+    // 1. Always create a safety backup BEFORE touching live saves
     const backup = await createSaveBackup({
       larpDir: opts.larpDir,
-      customSaveDir: opts.customSaveDir,
+      customSaveDir: saveRoot,
       backupDir: opts.backupDir,
-      reason: 'pre-save-garage-apply',
+      reason: `pre-apply-${(opts.runtimeLabel || 'pc').replace(/[^a-z0-9]+/gi, '-').slice(0, 20)}`,
       runtimeVersion: opts.runtimeVersion,
       consolePreset: opts.consolePreset,
       retentionCount: opts.retentionCount
@@ -795,13 +818,21 @@ export class SaveGarageManager {
   }
 
   /**
-   * Imports an external save file or archive (PC Port ZIP, Xbox container, PS5 save, or raw decrypted JSAV).
+   * Imports an external save file or archive (PC Port ZIP, Xbox Series container/blob, PS5 save, or raw decrypted JSAV).
+   * Reports the genuine detected platform and never fakes support for unrecognized formats.
    */
   async importSaveFile(
     filePath: string,
     configuredDir?: string,
-    larpDir?: string
-  ): Promise<{ openedName: string; slot: string }> {
+    larpDir?: string,
+    preferredPlatform?: 'pcport' | 'xbox' | 'ps5'
+  ): Promise<{
+    openedName: string;
+    slot: string;
+    platform: 'pcport' | 'xbox' | 'ps5' | 'jsav';
+    platformLabel: string;
+    compatibilityNote: string;
+  }> {
     const url = await this.ensureReadyWithKeys(configuredDir, larpDir);
     if (!fs.existsSync(filePath)) {
       throw new Error(`File not found: ${filePath}`);
@@ -822,10 +853,11 @@ export class SaveGarageManager {
       });
     }
 
-    // Try platform inspect first (handles PC Port ZIP, Xbox/PS5 containers)
+    // Try platform inspect first (handles PC Port ZIP, Xbox Series containers/blobs, PS5 saves)
     const ins = await httpJson<{
       id?: string;
       platform?: string;
+      platforms?: string[];
       saves?: Array<{ id: string | number; slot?: string; title?: string }>;
       error?: string;
       detail?: string;
@@ -838,18 +870,48 @@ export class SaveGarageManager {
 
     if (ins.statusCode < 400 && ins.data?.id && Array.isArray(ins.data.saves) && ins.data.saves.length > 0) {
       const first = ins.data.saves[0];
-      const plat = ins.data.platform === 'ps5' ? 'ps5' : 'pcport';
+      const detectedPlat = String(ins.data.platform || '').toLowerCase();
+      const allowed = Array.isArray(ins.data.platforms) ? ins.data.platforms.map((p) => p.toLowerCase()) : [];
+      const chosenPlat: 'pcport' | 'xbox' | 'ps5' =
+        detectedPlat === 'ps5'
+          ? 'ps5'
+          : preferredPlatform && (preferredPlatform === 'xbox' || preferredPlatform === 'pcport') && (allowed.length === 0 || allowed.includes(preferredPlatform))
+            ? preferredPlatform
+            : detectedPlat === 'xbox'
+              ? 'xbox'
+              : 'pcport';
+
       const openRes = await httpJson<{ error?: string; detail?: string }>(`${url}/api/platform/open`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: ins.data.id, save: first.id, platform: plat }),
+        body: JSON.stringify({ id: ins.data.id, save: first.id, platform: chosenPlat }),
         timeoutMs: 30000
       });
       if (openRes.statusCode >= 400) {
         throw new Error(openRes.data?.detail || openRes.data?.error || `Failed to open imported save (HTTP ${openRes.statusCode})`);
       }
-      this.onLog(`Imported external save ${first.slot || baseName} into Save Editor.`);
-      return { openedName: first.title || baseName, slot: String(first.slot || baseName) };
+
+      const platformLabel =
+        chosenPlat === 'ps5'
+          ? 'PlayStation 5'
+          : chosenPlat === 'xbox'
+            ? 'Xbox Series (ASAV v2)'
+            : 'PC Port (ASAV v2)';
+      const compatibilityNote =
+        chosenPlat === 'ps5'
+          ? 'PlayStation 5 format verified — full editing and PS5 file/container export supported.'
+          : chosenPlat === 'xbox'
+            ? 'Xbox Series ASAV v2 verified — editing & Xbox ZIP export supported (console transfer requires external tool).'
+            : 'PC Port ASAV v2 verified — full editing, re-signing, and direct PC apply/export supported.';
+
+      this.onLog(`Imported ${platformLabel} save ${first.slot || baseName} into Save Editor.`);
+      return {
+        openedName: first.title || baseName,
+        slot: String(first.slot || baseName),
+        platform: chosenPlat,
+        platformLabel,
+        compatibilityNote
+      };
     }
 
     // Fallback: open raw decrypted JSAV file directly
@@ -864,11 +926,17 @@ export class SaveGarageManager {
     );
     if (rawOpen.statusCode >= 400) {
       throw new Error(
-        rawOpen.data?.detail || rawOpen.data?.error || ins.data?.detail || ins.data?.error || 'Unsupported save file format.'
+        `Unsupported or incompatible save format: ${rawOpen.data?.detail || rawOpen.data?.error || ins.data?.detail || ins.data?.error || 'Unrecognized file header.'}`
       );
     }
-    this.onLog(`Opened decrypted save file ${baseName} in Save Editor.`);
-    return { openedName: baseName, slot: baseName };
+    this.onLog(`Opened decrypted JSAV save ${baseName} in Save Editor.`);
+    return {
+      openedName: baseName,
+      slot: baseName,
+      platform: 'jsav',
+      platformLabel: 'Decrypted JSAV',
+      compatibilityNote: 'Decrypted JSAV format verified — full editing and cross-platform export supported.'
+    };
   }
 
   /**

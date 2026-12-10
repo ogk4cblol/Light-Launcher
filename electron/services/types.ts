@@ -2,6 +2,39 @@ export type ConsolePreset = 'series-x' | 'series-s';
 export type GpuVendor = 'nvidia' | 'amd' | 'intel' | 'unknown';
 export type ReleaseChannel = 'stable' | 'experimental';
 export type NavTab = 'play' | 'mods' | 'saves' | 'save-garage' | 'settings' | 'log' | 'crash';
+export type RuntimeId = 'larpcity' | 'darner';
+export type SavePlatformId = 'pcport' | 'xbox' | 'ps5' | 'jsav' | 'unknown';
+
+export interface DiscoveredSaveSlot {
+  id: string;
+  slot: string;
+  containerName: string;
+  displayName: string;
+  filePath: string;
+  versionFolder: string | null;
+  fileCount: number;
+  sizeBytes: number;
+  lastModified: string;
+  hasManifest: boolean;
+  platform: SavePlatformId;
+  editable: boolean;
+  compatibilityNote: string;
+}
+
+export interface SaveSourceInfo {
+  id: string;
+  runtime: 'larpcity' | 'darner' | 'custom' | 'manual';
+  runtimeLabel: string;
+  buildLabel: string;
+  platform: SavePlatformId;
+  platformLabel: string;
+  saveRoot: string;
+  exists: boolean;
+  editable: boolean;
+  directApplySupported: boolean;
+  compatibilityNote: string;
+  slots: DiscoveredSaveSlot[];
+}
 
 export interface WindowBounds {
   x?: number;
@@ -16,10 +49,14 @@ export interface LauncherSettings {
   gameDir: string;
   larpDir: string;
   darnerDir: string;
+  activeRuntime: RuntimeId;
   versionsRootDir: string;
   downloadCacheDir: string;
   backupDir: string;
   customSaveDir: string;
+  saveEditorSourceId: string;
+  saveEditorPlatformFilter: 'all' | 'pcport' | 'xbox' | 'ps5';
+  saveEditorCustomDir: string;
   saveGarageDir: string;
   consolePreset: ConsolePreset;
   preferredGpuVendor: GpuVendor | 'auto';

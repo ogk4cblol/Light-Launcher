@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.4.0] - 2026-12-09
+
+### Added
+- **PLAY Page Runtime Selector & Management Panel**: Moved LarpCity and Darner installation, updating, repairing, verification, release notes, optional Darner dependencies (`get-fsr`, `get-d3d12`), and safe manifest-tracked uninstallation out of Save Editor and directly into the main `PLAY` page. The primary launch button automatically adapts (`PLAY`, `PLAY (DARNER)`, `INSTALL LARPCITY`, `INSTALL DARNER`, `UPDATE`, `REPAIR`, `LOCATE GAME`, `RUNNING`).
+- **Complete Multi-Runtime & Multi-Platform Save Discovery**: Added real save source detection across LarpCity installations, Darner installations & profiles (`data`, `data-profile2`, etc.), different installed builds, PC Port (ASAV v2), Xbox Series (ASAV v2), PlayStation 5 (`chives.dat` / Slayer), Decrypted JSAV, manually imported archives, and user-picked custom save directories. Honest format sniffing displays compatibility and prevents editing unsupported files.
+- **Polished Save Source Browser & Preference Persistence**: Browse detected runtimes/builds, filter by platform, refresh detected saves, pick or open save directories, import external console/PC saves, export compatible archives (`pcport`, `xbox`, `ps5-file`, `ps5-container`), and apply edits directly to the selected runtime's save folder with automatic backups.
+- **Full Crash Log Management (`CRASH` Tab)**: Added Refresh, Clear All (with confirmation modal & optional verified runtime `crashes.log` removal that never touches game files or saves), Delete individual crash reports, Copy, Export individual report, Open Crash Folder, Search & Filter, instant TopBar crash badge clearing, and a clean empty state.
+
+### Changed
+- **Restored Light Launcher Branding Everywhere**: Restored the original **Light Launcher** startup loading screen with the gradient `L` + gold star emblem, window title (`Light Launcher`), installer artifact name (`Light-Launcher-Setup.exe`), Settings/About copy, and update banner. Save Editor remains strictly the name of the integrated save editing feature.
+- **Strict 7-Tab Functional Separation**: `PLAY` (launching & runtimes), `MODS`, `SAVES`, `SAVE EDITOR`, `SETTINGS`, `LOG`, `CRASH`.
+
 ## [1.3.0] - 2026-12-09
 
 ### Added

@@ -8,12 +8,14 @@ import {
   LauncherStateSnapshot,
   LauncherUpdateState,
   LogEntry,
-  NavTab
+  NavTab,
+  RuntimeId
 } from '../electron/services/types';
 import { PAGE_VARIANTS } from './lib/motion';
 import { Sidebar } from './components/Sidebar';
 import { TopBar } from './components/TopBar';
 import { HomeView } from './components/HomeView';
+import { RuntimeInspection, RuntimeManagerPanel } from './components/RuntimeManagerPanel';
 import { ModsView } from './components/ModsView';
 import { SavesView } from './components/SavesView';
 import { SaveEditorWorkspace } from './components/save-editor/SaveEditorWorkspace';
@@ -32,6 +34,9 @@ export default function App() {
   const [splashUrl, setSplashUrl] = useState<string | null>(null);
   const [iconUrl, setIconUrl] = useState<string | null>(null);
   const [pendingUpdate, setPendingUpdate] = useState<InstallPlan | null>(null);
+  const [runtimeInspection, setRuntimeInspection] = useState<RuntimeInspection | null>(null);
+  const [runtimeManagerOpen, setRuntimeManagerOpen] = useState(false);
+  const [runtimeBusy, setRuntimeBusy] = useState(false);
   const [launcherUpdate, setLauncherUpdate] = useState<LauncherUpdateState | null>(null);
   const [dismissedUpdateBanner, setDismissedUpdateBanner] = useState(false);
   const [settingsInitCat, setSettingsInitCat] = useState<'updates' | undefined>(undefined);
@@ -60,13 +65,32 @@ export default function App() {
       const tone: ToastTone =
         lower.includes('error') || lower.includes('failed')
           ? 'error'
-          : lower.includes('saved') || lower.includes('updated') || lower.includes('created') || lower.includes('applied') || lower.includes('restored')
+          : lower.includes('saved') ||
+              lower.includes('updated') ||
+              lower.includes('created') ||
+              lower.includes('applied') ||
+              lower.includes('restored') ||
+              lower.includes('cleared') ||
+              lower.includes('deleted')
             ? 'success'
             : 'info';
       pushToast(msg, tone);
     },
     [pushToast]
   );
+
+  const refreshRuntimeInspection = useCallback(async () => {
+    try {
+      const data = await window.lightLauncher.inspectAllRuntimes();
+      setRuntimeInspection(data as RuntimeInspection);
+      if (data?.larp?.plan?.resolvable && data.larp.updateAvailable) {
+        setPendingUpdate(data.larp.plan);
+      }
+      return data as RuntimeInspection;
+    } catch {
+      return null;
+    }
+  }, []);
 
   const refreshState = useCallback(async () => {
     const snap = await window.lightLauncher.getState();
@@ -89,13 +113,30 @@ export default function App() {
 
   const checkUpdates = useCallback(
     async (silent = false) => {
+      const inspected = await refreshRuntimeInspection();
       const res = await window.lightLauncher.checkLarpUpdates();
       if (res.error) {
         if (!silent) pushToast(res.error, 'error', 'Update Check Failed');
         return;
       }
+      const snap = await window.lightLauncher.getState();
+      const activeRt: RuntimeId = snap.settings.activeRuntime || 'larpcity';
+      if (activeRt === 'darner') {
+        if (inspected?.darner?.updateAvailable) {
+          if (!silent) {
+            pushToast(
+              `Darner ${inspected.darner.latestRelease?.tagName || 'update'} is available.`,
+              'info',
+              'Darner Update Available'
+            );
+          }
+          setRuntimeManagerOpen(true);
+        } else if (!silent) {
+          pushToast('Darner runtime is up to date.', 'success');
+        }
+        return;
+      }
       if (res.plan && res.plan.resolvable) {
-        const snap = await window.lightLauncher.getState();
         const isNewer = res.plan.targetVersion !== snap.runtimeVersion;
         const isSkipped = snap.settings.skippedLarpVersions.includes(res.plan.targetVersion);
         if (isNewer && !isSkipped) {
@@ -108,7 +149,7 @@ export default function App() {
         pushToast(res.plan?.errorReason || 'No compatible binary releases currently published on GitHub.', 'info');
       }
     },
-    [pushToast]
+    [pushToast, refreshRuntimeInspection]
   );
 
   useEffect(() => {
@@ -118,6 +159,7 @@ export default function App() {
       if (!snap.settings.onboardingCompleted) {
         setShowOnboarding(true);
       }
+      refreshRuntimeInspection();
       if (snap.settings.checkUpdatesOnStartup) {
         checkUpdates(true);
         window.lightLauncher
@@ -131,7 +173,10 @@ export default function App() {
           })
           .catch(() => {});
       } else {
-        window.lightLauncher.launcherUpdaterGetState().then((st) => mounted && setLauncherUpdate(st)).catch(() => {});
+        window.lightLauncher
+          .launcherUpdaterGetState()
+          .then((st) => mounted && setLauncherUpdate(st))
+          .catch(() => {});
       }
       window.lightLauncher.checkMenyooUpdate().catch(() => {});
     });
@@ -160,16 +205,33 @@ export default function App() {
       unsubDl();
       unsubMax();
     };
-  }, [refreshState, checkUpdates]);
+  }, [refreshState, refreshRuntimeInspection, checkUpdates]);
 
   if (!state) {
     return (
       <div className="app-shell" style={{ alignItems: 'center', justifyContent: 'center' }}>
-        <div style={{ textAlign: 'center', width: 240 }}>
-          <div style={{ fontSize: 15, fontWeight: 700, letterSpacing: '0.14em', marginBottom: 14 }}>
-            SAVE EDITOR
+        <div className="ll-splash-loader">
+          <div className="ll-splash-mark" aria-hidden="true">
+            <svg width="56" height="56" viewBox="0 0 256 256" fill="none">
+              <defs>
+                <linearGradient id="llSplashGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                  <stop offset="0%" stopColor="#38bdf8" />
+                  <stop offset="50%" stopColor="#a855f7" />
+                  <stop offset="100%" stopColor="#ec4899" />
+                </linearGradient>
+              </defs>
+              <rect x="8" y="8" width="240" height="240" rx="54" fill="url(#llSplashGrad)" />
+              <rect x="12" y="12" width="232" height="232" rx="50" fill="none" stroke="rgba(255,255,255,0.28)" strokeWidth="4" />
+              <path d="M84 62 H118 L104 158 H164 L158 190 H66 Z" fill="#ffffff" />
+              <path
+                d="M174 134 L182 152 L201 154 L186 167 L190 186 L174 176 L158 186 L162 167 L147 154 L166 152 Z"
+                fill="#fef08a"
+              />
+            </svg>
           </div>
-          <div className="skeleton" style={{ height: 6, width: '100%' }} />
+          <div className="ll-splash-title">LIGHT LAUNCHER</div>
+          <div className="ll-splash-sub">Preparing GTA VI runtime &amp; save environment...</div>
+          <div className="skeleton" style={{ height: 5, width: '100%', borderRadius: 999 }} />
         </div>
       </div>
     );
@@ -182,10 +244,15 @@ export default function App() {
 
   const handleShortcut = async (kind: 'saves' | 'log' | 'game' | 'package' | 'config') => {
     try {
+      const activeRt: RuntimeId = state.settings.activeRuntime || 'larpcity';
       if (kind === 'game') {
         await window.lightLauncher.openPath(state.settings.gameDir);
       } else if (kind === 'package') {
-        await window.lightLauncher.openPath(state.settings.larpDir);
+        const target =
+          activeRt === 'darner'
+            ? runtimeInspection?.darner.status.installDir || state.settings.darnerDir || state.settings.larpDir
+            : state.settings.larpDir;
+        await window.lightLauncher.openPath(target);
       } else if (kind === 'saves') {
         const res = await window.lightLauncher.listSaves();
         await window.lightLauncher.openPath(res.saveRoot);
@@ -205,17 +272,57 @@ export default function App() {
     }
   };
 
+  const handleSelectRuntime = async (runtime: RuntimeId) => {
+    if (runtime === (state.settings.activeRuntime || 'larpcity')) return;
+    await updateSettings({ activeRuntime: runtime });
+    await refreshRuntimeInspection();
+    pushToast(`Switched active runtime to ${runtime === 'darner' ? 'Darner' : 'LarpCity'}.`, 'success');
+  };
+
   const handlePrimaryAction = async () => {
     if (!state.gameValidation.valid) {
       const dir = await window.lightLauncher.pickFolder('Select GTA VI Game Folder');
       if (dir) await updateSettings({ gameDir: dir });
       return;
     }
-    if (!state.runtimeValid) {
-      setShowOnboarding(true);
+
+    const activeRt: RuntimeId = state.settings.activeRuntime || 'larpcity';
+
+    if (activeRt === 'darner') {
+      const darnerStatus = runtimeInspection?.darner?.status;
+      if (!darnerStatus?.installed || !darnerStatus?.valid || runtimeInspection?.darner?.updateAvailable) {
+        setRuntimeBusy(true);
+        try {
+          const res = await window.lightLauncher.darnerInstall();
+          pushToast(
+            `${darnerStatus?.installed ? 'Updated' : 'Installed'} Darner ${res.version}.`,
+            'success',
+            'Darner Ready'
+          );
+          await refreshState();
+          await refreshRuntimeInspection();
+        } catch (e) {
+          pushToast(e instanceof Error ? e.message : String(e), 'error', 'Darner Install Failed');
+        } finally {
+          setRuntimeBusy(false);
+        }
+        return;
+      }
+      try {
+        await window.lightLauncher.darnerLaunch();
+        pushToast('Launching GTA VI via Darner...', 'info');
+      } catch (e) {
+        pushToast(e instanceof Error ? e.message : String(e), 'error', 'Darner Launch Failed');
+      }
       return;
     }
-    if (pendingUpdate && pendingUpdate.resolvable) {
+
+    // LarpCity active runtime
+    if (!state.runtimeValid) {
+      setRuntimeManagerOpen(true);
+      return;
+    }
+    if (pendingUpdate && pendingUpdate.resolvable && pendingUpdate.targetVersion !== state.runtimeVersion) {
       setShowUpdateModal(true);
       return;
     }
@@ -239,6 +346,11 @@ export default function App() {
     const ny = (e.clientY - rect.top) / rect.height - 0.5;
     setParallax({ x: -nx * 10, y: -ny * 8 });
   };
+
+  const hasAnyRuntimeUpdate = Boolean(
+    (pendingUpdate && pendingUpdate.resolvable && pendingUpdate.targetVersion !== state.runtimeVersion) ||
+      runtimeInspection?.darner?.updateAvailable
+  );
 
   return (
     <MotionConfig reducedMotion={state.settings.reducedMotion ? 'always' : 'user'}>
@@ -281,7 +393,7 @@ export default function App() {
               if (tab === 'save-garage') setSaveEditorVisited(true);
               setActiveTab(tab);
             }}
-            hasUpdate={Boolean(pendingUpdate && pendingUpdate.resolvable)}
+            hasUpdate={hasAnyRuntimeUpdate}
             hasLauncherUpdate={
               launcherUpdate?.status === 'update-available' || launcherUpdate?.status === 'ready-to-install'
             }
@@ -293,7 +405,7 @@ export default function App() {
             (launcherUpdate?.status === 'update-available' || launcherUpdate?.status === 'ready-to-install') && (
               <div className="se-update-banner">
                 <div>
-                  <strong>Save Editor &amp; Light Launcher v{launcherUpdate.latestVersion}</strong> is available (installed v{state.appVersion}).
+                  <strong>Light Launcher v{launcherUpdate.latestVersion}</strong> is available (installed v{state.appVersion}).
                   {launcherUpdate.status === 'ready-to-install' && ' Verified & ready to install.'}
                 </div>
                 <div style={{ display: 'flex', gap: 8 }}>
@@ -361,12 +473,19 @@ export default function App() {
                   <HomeView
                     state={state}
                     pendingUpdate={pendingUpdate}
+                    runtimeInspection={runtimeInspection}
+                    runtimeBusy={runtimeBusy}
                     onPrimaryAction={handlePrimaryAction}
                     onLaunchWithoutMods={() =>
                       window.lightLauncher.launchGame(true).catch((e) => pushToast(String(e), 'error'))
                     }
                     onStopGame={() => setStopConfirmOpen(true)}
                     onSelectConsole={handleSelectConsole}
+                    onSelectRuntime={handleSelectRuntime}
+                    onOpenRuntimeManager={() => {
+                      refreshRuntimeInspection();
+                      setRuntimeManagerOpen(true);
+                    }}
                     onOpenShortcut={(k) => handleShortcut(k)}
                     onVerify={async () => {
                       const res = await window.lightLauncher.verifyInstallation();
@@ -451,6 +570,36 @@ export default function App() {
                       pushToast('Menyoo DX12 temporarily disabled.', 'info');
                       refreshState();
                     }}
+                    onRefreshCrashes={async () => {
+                      const res = (await window.lightLauncher.refreshCrashes()) as {
+                        crashes?: CrashReport[];
+                      };
+                      const list = Array.isArray(res) ? res : res?.crashes || [];
+                      setCrashes(list);
+                      return list;
+                    }}
+                    onDeleteCrash={async (id) => {
+                      const res = (await window.lightLauncher.deleteCrash(id)) as {
+                        deleted?: boolean;
+                        remaining?: CrashReport[];
+                      };
+                      const list = Array.isArray(res) ? res : res?.remaining || [];
+                      setCrashes(list);
+                      pushToast('Crash report deleted.', 'success');
+                    }}
+                    onClearAllCrashes={async (includeRuntimeLogs) => {
+                      const res = (await window.lightLauncher.clearAllCrashes(includeRuntimeLogs)) as {
+                        clearedCount?: number;
+                        removedLogFiles?: string[];
+                      };
+                      setCrashes([]);
+                      const cleared = res?.clearedCount ?? 0;
+                      const removedLogs = res?.removedLogFiles?.length ?? 0;
+                      pushToast(
+                        `Cleared ${cleared} crash report(s)${removedLogs > 0 ? ` and ${removedLogs} runtime crash log(s)` : ''}.`,
+                        'success'
+                      );
+                    }}
                     onToast={showToast}
                   />
                 </motion.div>
@@ -471,6 +620,25 @@ export default function App() {
             )}
           </div>
         </main>
+
+        <RuntimeManagerPanel
+          open={runtimeManagerOpen}
+          activeRuntime={state.settings.activeRuntime || 'larpcity'}
+          inspection={runtimeInspection}
+          loading={runtimeBusy}
+          downloads={state.activeDownloads}
+          onClose={() => setRuntimeManagerOpen(false)}
+          onSelectRuntime={handleSelectRuntime}
+          onRefresh={async () => {
+            await refreshRuntimeInspection();
+            await refreshState();
+          }}
+          onOpenVersionsModal={() => {
+            setRuntimeManagerOpen(false);
+            setShowVersionsModal(true);
+          }}
+          onNotify={pushToast}
+        />
 
         <AnimatePresence>
           {showOnboarding && (
@@ -495,6 +663,7 @@ export default function App() {
                   setPendingUpdate(null);
                   pushToast(`Updated LarpCity to ${pendingUpdate.targetVersion}!`, 'success');
                   refreshState();
+                  refreshRuntimeInspection();
                 } catch (e) {
                   pushToast(e instanceof Error ? e.message : String(e), 'error');
                 }
@@ -516,7 +685,10 @@ export default function App() {
             <VersionsModal
               onClose={() => setShowVersionsModal(false)}
               onToast={showToast}
-              onRefresh={refreshState}
+              onRefresh={() => {
+                refreshState();
+                refreshRuntimeInspection();
+              }}
             />
           )}
         </AnimatePresence>

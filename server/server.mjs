@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Light Launcher + Save Editor — Production Update API Server
+ * Light Launcher — Production Update API Server
  * Zero external runtime dependencies, built for 1-vCPU VPS efficiency (<30 MB RAM).
  * Syncs signed release metadata from GitHub Releases and serves semver update checks.
  */

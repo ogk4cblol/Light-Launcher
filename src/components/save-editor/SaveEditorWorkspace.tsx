@@ -8,12 +8,12 @@ import {
   ChevronRight,
   Code2,
   Compass,
-  Cpu,
   Crosshair,
   DollarSign,
   Download,
   Eye,
   FolderOpen,
+  FolderSearch,
   HardDrive,
   History,
   LayoutDashboard,
@@ -31,7 +31,12 @@ import {
   Upload,
   X
 } from 'lucide-react';
-import { SaveBackupEntry } from '../../../electron/services/types';
+import {
+  DiscoveredSaveSlot,
+  SaveBackupEntry,
+  SavePlatformId,
+  SaveSourceInfo
+} from '../../../electron/services/types';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { ContextMenu, ContextMenuItem } from '../ui/ContextMenu';
 import { CustomSelect } from '../ui/CustomSelect';
@@ -42,11 +47,11 @@ import { FinancesPanel } from './panels/FinancesPanel';
 import { GaragePanel } from './panels/GaragePanel';
 import { OverviewPanel } from './panels/OverviewPanel';
 import { RawInspectorPanel } from './panels/RawInspectorPanel';
-import { RuntimesPanel } from './panels/RuntimesPanel';
 import { TrophiesPanel } from './panels/TrophiesPanel';
 import { WardrobePanel } from './panels/WardrobePanel';
 import { WorldPanel } from './panels/WorldPanel';
 import { saveEditorClient } from './SaveEditorClient';
+import { formatPlatformLabel, PlatformFilter, SaveSourceBrowser } from './SaveSourceBrowser';
 import {
   buildPatchPayload,
   CompletionData,
@@ -85,9 +90,20 @@ const STUDIO_NAV: NavDef[] = [
   { id: 'wardrobe', label: 'Wardrobe & Style', short: 'Style', icon: Shirt },
   { id: 'completion', label: '100% Checklist', short: '100%', icon: Target },
   { id: 'trophies', label: 'Trophies & Awards', short: 'Trophy', icon: Trophy },
-  { id: 'inspector', label: 'Raw Inspector', short: 'Raw', icon: Code2 },
-  { id: 'runtimes', label: 'Runtimes', short: 'Run', icon: Cpu, alwaysEnabled: true }
+  { id: 'inspector', label: 'Raw Inspector', short: 'Raw', icon: Code2 }
 ];
+
+interface LoadedSaveContext {
+  sourceId: string;
+  sourceLabel: string;
+  runtimeLabel: string;
+  buildLabel?: string;
+  saveRoot?: string;
+  platform: SavePlatformId;
+  platformLabel: string;
+  compatibilityNote: string;
+  canDirectApply: boolean;
+}
 
 interface PendingDiffEntry {
   id: string;
@@ -107,22 +123,37 @@ function cleanSlotIdentifier(val: unknown): string {
   return t;
 }
 
-function formatLoadedSaveMessage(res: Record<string, unknown> | null | undefined, st: EngineState | null): string {
-  const opened = (res?.opened && typeof res.opened === 'object' ? (res.opened as Record<string, unknown>) : null);
+function formatLoadedSaveMessage(
+  res: Record<string, unknown> | null | undefined,
+  st: EngineState | null,
+  sourceLabel?: string
+): string {
+  const opened = res?.opened && typeof res.opened === 'object' ? (res.opened as Record<string, unknown>) : null;
   const slotId =
     cleanSlotIdentifier(res?.loadedSlot) ||
     cleanSlotIdentifier(opened?.slot) ||
     cleanSlotIdentifier(st?.slots?.[0]?.inner) ||
     cleanSlotIdentifier(st?.slots?.[0]?.label);
   const title = cleanSlotIdentifier(res?.title) || cleanSlotIdentifier(opened?.title);
+  const prefix = sourceLabel ? `${sourceLabel} save` : 'Save';
 
   if (slotId && title && !slotId.toLowerCase().includes(title.toLowerCase())) {
-    return `Loaded PC save ${slotId} (${title}) successfully.`;
+    return `Loaded ${prefix} ${slotId} (${title}) successfully.`;
   }
   if (slotId) {
-    return `Loaded PC save ${slotId} successfully.`;
+    return `Loaded ${prefix} ${slotId} successfully.`;
   }
-  return 'PC save loaded successfully.';
+  return `${prefix} loaded successfully.`;
+}
+
+function sourceDisplayLabel(src: SaveSourceInfo | null | undefined): string {
+  if (!src) return 'Select Save Source';
+  return src.buildLabel ? `${src.runtimeLabel} (${src.buildLabel})` : src.runtimeLabel;
+}
+
+function toImportPlatform(p: SavePlatformId | undefined): 'pcport' | 'xbox' | 'ps5' | undefined {
+  if (p === 'pcport' || p === 'xbox' || p === 'ps5') return p;
+  return undefined;
 }
 
 function buildPendingDiffList(pending: PendingPatch): PendingDiffEntry[] {
@@ -344,6 +375,14 @@ export const SaveEditorWorkspace: React.FC<SaveEditorWorkspaceProps> = ({ onNoti
   const [engineError, setEngineError] = useState<string | null>(null);
   const [busyMessage, setBusyMessage] = useState<string | null>(null);
 
+  // Multi-runtime & multi-platform save source discovery
+  const [sources, setSources] = useState<SaveSourceInfo[]>([]);
+  const [sourcesLoading, setSourcesLoading] = useState(false);
+  const [selectedSourceId, setSelectedSourceId] = useState<string>('');
+  const [platformFilter, setPlatformFilter] = useState<PlatformFilter>('all');
+  const [sourceModalOpen, setSourceModalOpen] = useState(false);
+  const [loadedContext, setLoadedContext] = useState<LoadedSaveContext | null>(null);
+
   const [state, setState] = useState<EngineState | null>(null);
   const [activeSlotFile, setActiveSlotFile] = useState<string>('');
   const [pcBackupList, setPcBackupList] = useState<SaveBackupEntry[]>([]);
@@ -459,12 +498,45 @@ export const SaveEditorWorkspace: React.FC<SaveEditorWorkspaceProps> = ({ onNoti
     [state?.slots, activeSlotFile]
   );
 
+  const selectedSource = useMemo(
+    () => sources.find((s) => s.id === selectedSourceId) || sources[0] || null,
+    [sources, selectedSourceId]
+  );
+
   const refreshBackups = useCallback(async () => {
     try {
       const res = await window.lightLauncher.listSaves();
       setPcBackupList(res?.backups || []);
     } catch {
       // non-fatal
+    }
+  }, []);
+
+  const refreshSources = useCallback(async () => {
+    setSourcesLoading(true);
+    try {
+      const res = (await window.lightLauncher.saveEditorDiscoverSources()) as {
+        sources?: SaveSourceInfo[];
+        selectedSourceId?: string;
+        platformFilter?: PlatformFilter;
+      };
+      const found: SaveSourceInfo[] = res?.sources || [];
+      setSources(found);
+      if (res?.platformFilter) {
+        setPlatformFilter(res.platformFilter);
+      }
+      setSelectedSourceId((prev) => {
+        if (prev && found.some((s) => s.id === prev)) return prev;
+        if (res?.selectedSourceId && found.some((s) => s.id === res.selectedSourceId)) return res.selectedSourceId;
+        const anyWithSaves = found.find((s) => s.slots.some((sl) => sl.editable));
+        if (anyWithSaves) return anyWithSaves.id;
+        return found[0]?.id || '';
+      });
+      return found;
+    } catch {
+      return [] as SaveSourceInfo[];
+    } finally {
+      setSourcesLoading(false);
     }
   }, []);
 
@@ -522,7 +594,80 @@ export const SaveEditorWorkspace: React.FC<SaveEditorWorkspaceProps> = ({ onNoti
     [activeSlotFile, clearSlotCaches, loadSlotCore]
   );
 
-  // Boot headless Python save engine on first mount and auto-load PC save if available
+  const handleSelectSourceId = useCallback((sourceId: string) => {
+    setSelectedSourceId(sourceId);
+    window.lightLauncher.updateSettings({ saveEditorSourceId: sourceId }).catch(() => {});
+  }, []);
+
+  const handleSelectPlatformFilter = useCallback((filter: PlatformFilter) => {
+    setPlatformFilter(filter);
+    window.lightLauncher.updateSettings({ saveEditorPlatformFilter: filter }).catch(() => {});
+  }, []);
+
+  const handleLoadDiscoveredSlot = useCallback(
+    async (source: SaveSourceInfo, slot: DiscoveredSaveSlot) => {
+      if (!slot.editable) {
+        onNotify(slot.compatibilityNote || 'This save format is not supported for editing.', 'warning', 'Unsupported Format');
+        return;
+      }
+      setSourceModalOpen(false);
+      setMoreMenuOpen(false);
+      handleSelectSourceId(source.id);
+      const srcLabel = sourceDisplayLabel(source);
+      const platLabel = formatPlatformLabel(slot.platform);
+      setBusyMessage(`Loading ${slot.displayName} from ${srcLabel}...`);
+      try {
+        if (source.directApplySupported && slot.platform === 'pcport' && slot.slot.startsWith('SARC')) {
+          const res = await window.lightLauncher.saveGarageLoadPc({
+            slot: slot.slot,
+            saveRoot: source.saveRoot,
+            runtimeLabel: source.runtimeLabel
+          });
+          resetPending();
+          const st = await refreshEngineState();
+          await refreshBackups();
+          setLoadedContext({
+            sourceId: source.id,
+            sourceLabel: srcLabel,
+            runtimeLabel: source.runtimeLabel,
+            buildLabel: source.buildLabel,
+            saveRoot: source.saveRoot,
+            platform: slot.platform,
+            platformLabel: platLabel,
+            compatibilityNote: slot.compatibilityNote,
+            canDirectApply: true
+          });
+          onNotify(formatLoadedSaveMessage(res, st, srcLabel), 'success', 'Save Loaded');
+        } else {
+          // Load file via Save Editor binary importer (Xbox, PS5, JSAV, ZIP, or custom file)
+          const res = await window.lightLauncher.saveEditorImportFile(slot.filePath, toImportPlatform(slot.platform));
+          if (!res || res.canceled) return;
+          if (!res.ok) throw new Error(res.error || 'Import failed');
+          resetPending();
+          await refreshEngineState();
+          setLoadedContext({
+            sourceId: source.id,
+            sourceLabel: srcLabel,
+            runtimeLabel: source.runtimeLabel,
+            buildLabel: source.buildLabel,
+            saveRoot: source.saveRoot,
+            platform: res.platform || slot.platform,
+            platformLabel: res.platformLabel || platLabel,
+            compatibilityNote: res.compatibilityNote || slot.compatibilityNote,
+            canDirectApply: false
+          });
+          onNotify(`Loaded ${slot.displayName} (${res.platformLabel || platLabel}).`, 'success', 'Save Loaded');
+        }
+      } catch (err) {
+        onNotify(err instanceof Error ? err.message : String(err), 'error', 'Failed to Load Save');
+      } finally {
+        setBusyMessage(null);
+      }
+    },
+    [handleSelectSourceId, onNotify, refreshBackups, refreshEngineState, resetPending]
+  );
+
+  // Boot headless Python save engine on first mount, discover all sources, and auto-load preferred PC save if present
   useEffect(() => {
     let alive = true;
     (async () => {
@@ -532,7 +677,8 @@ export const SaveEditorWorkspace: React.FC<SaveEditorWorkspaceProps> = ({ onNoti
         if (!alive) return;
         setEngineReady(true);
         setEngineStatus('ready');
-        await refreshBackups();
+        const [foundSources] = await Promise.all([refreshSources(), refreshBackups()]);
+        if (!alive) return;
 
         const st = await saveEditorClient.getState();
         if (!alive) return;
@@ -540,21 +686,56 @@ export const SaveEditorWorkspace: React.FC<SaveEditorWorkspaceProps> = ({ onNoti
           setState(st);
           setActiveSlotFile(st.slots[0].file);
           await loadSlotCore(st.slots[0].file, st.slots[0]);
+          const firstPc =
+            foundSources.find((s) => s.directApplySupported && s.slots.some((sl) => sl.editable)) || foundSources[0];
+          if (firstPc) {
+            setLoadedContext({
+              sourceId: firstPc.id,
+              sourceLabel: sourceDisplayLabel(firstPc),
+              runtimeLabel: firstPc.runtimeLabel,
+              buildLabel: firstPc.buildLabel,
+              saveRoot: firstPc.saveRoot,
+              platform: 'pcport',
+              platformLabel: 'PC Port (ASAV v2)',
+              compatibilityNote: 'Direct apply supported with automatic backup',
+              canDirectApply: firstPc.directApplySupported
+            });
+          }
         } else {
-          try {
-            const inspected = await window.lightLauncher.saveGarageInspectPc();
-            const detectedSaves = inspected?.saves || [];
-            if (alive && detectedSaves.length > 0) {
-              setBusyMessage('Loading detected GTA VI PC save...');
-              const loadRes = await window.lightLauncher.saveGarageLoadPc(detectedSaves[0].slot);
+          // Auto-load the first editable PC save from the preferred/detected runtime if one exists
+          const preferred = foundSources.find(
+            (s) => s.directApplySupported && s.slots.some((sl) => sl.editable && sl.platform === 'pcport')
+          );
+          const firstSlot = preferred?.slots.find((sl) => sl.editable && sl.platform === 'pcport');
+          if (alive && preferred && firstSlot) {
+            const prefLabel = sourceDisplayLabel(preferred);
+            setBusyMessage(`Loading detected save from ${prefLabel}...`);
+            try {
+              const loadRes = await window.lightLauncher.saveGarageLoadPc({
+                slot: firstSlot.slot,
+                saveRoot: preferred.saveRoot,
+                runtimeLabel: preferred.runtimeLabel
+              });
               if (!alive) return;
               const nextSt = await refreshEngineState();
-              onNotify(formatLoadedSaveMessage(loadRes, nextSt), 'success', 'PC Save Loaded');
+              setSelectedSourceId(preferred.id);
+              setLoadedContext({
+                sourceId: preferred.id,
+                sourceLabel: prefLabel,
+                runtimeLabel: preferred.runtimeLabel,
+                buildLabel: preferred.buildLabel,
+                saveRoot: preferred.saveRoot,
+                platform: firstSlot.platform,
+                platformLabel: formatPlatformLabel(firstSlot.platform),
+                compatibilityNote: firstSlot.compatibilityNote,
+                canDirectApply: true
+              });
+              onNotify(formatLoadedSaveMessage(loadRes, nextSt, prefLabel), 'success', 'Save Loaded');
+            } catch {
+              // Stay cleanly on source browser if auto-load fails
+            } finally {
+              if (alive) setBusyMessage(null);
             }
-          } catch {
-            // Stay on clean welcome screen if no PC save exists yet
-          } finally {
-            if (alive) setBusyMessage(null);
           }
         }
       } catch (err) {
@@ -613,33 +794,73 @@ export const SaveEditorWorkspace: React.FC<SaveEditorWorkspaceProps> = ({ onNoti
   }, [engineReady, activeSlotFile, section, garage, items, completion, trophies, rawSections.length, onNotify]);
 
   // Actions
-  const handleLoadPcSave = async () => {
+  const handlePickCustomDir = async () => {
     setMoreMenuOpen(false);
-    setBusyMessage('Loading GTA VI PC save profile...');
     try {
-      const res = await window.lightLauncher.saveGarageLoadPc();
+      const res = await window.lightLauncher.saveEditorPickSaveDir();
+      if (!res || res.canceled) return;
+      const found = await refreshSources();
+      const customSrc = found.find((s) => s.id === res.sourceId || s.runtime === 'custom');
+      if (customSrc) {
+        handleSelectSourceId(customSrc.id);
+      }
+      onRefreshLauncher?.();
+      onNotify(`Save directory set to ${res.dir}`, 'success', 'Custom Save Directory');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), 'error');
+    }
+  };
+
+  const handleReloadActiveSource = async () => {
+    setMoreMenuOpen(false);
+    const targetSrc = sources.find((s) => s.id === loadedContext?.sourceId) || selectedSource;
+    const firstEditable = targetSrc?.slots.find((s) => s.editable);
+    if (targetSrc && firstEditable) {
+      await handleLoadDiscoveredSlot(targetSrc, firstEditable);
+      return;
+    }
+    setBusyMessage('Loading active PC save profile...');
+    try {
+      const res = await window.lightLauncher.saveGarageLoadPc({
+        saveRoot: loadedContext?.saveRoot || selectedSource?.saveRoot,
+        runtimeLabel: loadedContext?.runtimeLabel || selectedSource?.runtimeLabel
+      });
       resetPending();
       const st = await refreshEngineState();
       await refreshBackups();
-      onNotify(formatLoadedSaveMessage(res, st), 'success', 'PC Save Loaded');
+      onNotify(formatLoadedSaveMessage(res, st, loadedContext?.sourceLabel), 'success', 'Save Reloaded');
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : String(err), 'error', 'PC Load Failed');
+      onNotify(err instanceof Error ? err.message : String(err), 'error', 'Reload Failed');
     } finally {
       setBusyMessage(null);
     }
   };
 
-  const handleImportFile = async (filePath?: string) => {
+  const handleImportFile = async (filePath?: string, preferredPlatform?: SavePlatformId) => {
     setMoreMenuOpen(false);
-    setBusyMessage('Importing save archive...');
+    setSourceModalOpen(false);
+    setBusyMessage('Analyzing & importing save file...');
     try {
-      const res = await window.lightLauncher.saveEditorImportFile(filePath);
+      const res = await window.lightLauncher.saveEditorImportFile(filePath, toImportPlatform(preferredPlatform));
       if (!res || res.canceled) return;
       if (!res.ok) throw new Error(res.error || 'Import failed');
       resetPending();
       await refreshEngineState();
-      const label = cleanSlotIdentifier(res.name) || cleanSlotIdentifier(res.slot) || 'save file';
-      onNotify(`Imported ${label} successfully.`, 'success', 'Save Imported');
+      const label = cleanSlotIdentifier(res.name) || cleanSlotIdentifier(res.slot) || 'Imported save';
+      setLoadedContext({
+        sourceId: 'manual-import',
+        sourceLabel: label,
+        runtimeLabel: 'Imported File',
+        platform: res.platform || preferredPlatform || 'unknown',
+        platformLabel: res.platformLabel || 'Imported Save',
+        compatibilityNote: res.compatibilityNote || 'Edit and export to your target platform',
+        canDirectApply: false
+      });
+      onNotify(
+        `Imported ${label} (${res.platformLabel || 'Detected Format'}).`,
+        'success',
+        'Save Imported'
+      );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), 'error', 'Import Failed');
     } finally {
@@ -658,7 +879,9 @@ export const SaveEditorWorkspace: React.FC<SaveEditorWorkspaceProps> = ({ onNoti
       await refreshEngineState(activeSlotFile);
       const changedCount = res.changes?.length || pendingCount;
       onNotify(
-        `Committed ${changedCount} verified change(s) to ${activeSlot?.label || activeSlotFile}. Click "Apply to PC" to write to disk.`,
+        loadedContext?.canDirectApply
+          ? `Committed ${changedCount} verified change(s) to ${activeSlot?.label || activeSlotFile}. Click "Apply Changes" to write to ${loadedContext.sourceLabel}.`
+          : `Committed ${changedCount} verified change(s). Use "Export Save" to save the updated archive for your platform.`,
         'success',
         'Edits Committed'
       );
@@ -671,31 +894,12 @@ export const SaveEditorWorkspace: React.FC<SaveEditorWorkspaceProps> = ({ onNoti
     }
   };
 
-  const handleApplyToPc = async () => {
+  const handleExportFormat = async (format: 'pcport' | 'xbox' | 'ps5-file' | 'ps5-container') => {
     setMoreMenuOpen(false);
     if (pendingCount > 0) {
       const ok = await handleCommitPending();
       if (!ok) return;
     }
-    setBusyMessage('Creating automatic backup & writing edited save to PC...');
-    try {
-      const res = await window.lightLauncher.saveGarageApplyPc();
-      await refreshBackups();
-      const slotText = cleanSlotIdentifier(res.appliedSlot);
-      onNotify(
-        `Applied ${res.filesWritten} edited file(s) to PC${slotText ? ` (${slotText})` : ''}. Safety backup saved as ${res.backupName}.`,
-        'success',
-        'Applied to PC'
-      );
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : String(err), 'error', 'Apply Failed');
-    } finally {
-      setBusyMessage(null);
-    }
-  };
-
-  const handleExportFormat = async (format: 'pcport' | 'xbox' | 'ps5-file' | 'ps5-container') => {
-    setMoreMenuOpen(false);
     setBusyMessage(`Exporting ${format.toUpperCase()} save archive...`);
     try {
       const res = await window.lightLauncher.saveEditorExportFile(format);
@@ -704,6 +908,47 @@ export const SaveEditorWorkspace: React.FC<SaveEditorWorkspaceProps> = ({ onNoti
       onNotify(`Exported edited save to ${res.savedPath}`, 'success', 'Export Complete');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), 'error', 'Export Failed');
+    } finally {
+      setBusyMessage(null);
+    }
+  };
+
+  const handleApplyToPc = async () => {
+    setMoreMenuOpen(false);
+    if (loadedContext && !loadedContext.canDirectApply) {
+      // External console save (Xbox/PS5/JSAV) -> export to matching format instead of overwriting PC runtime
+      const targetFmt: 'pcport' | 'xbox' | 'ps5-file' =
+        loadedContext.platform === 'xbox'
+          ? 'xbox'
+          : loadedContext.platform === 'ps5'
+            ? 'ps5-file'
+            : 'pcport';
+      await handleExportFormat(targetFmt);
+      return;
+    }
+
+    if (pendingCount > 0) {
+      const ok = await handleCommitPending();
+      if (!ok) return;
+    }
+    const targetRoot = loadedContext?.saveRoot || selectedSource?.saveRoot;
+    const targetLabel = loadedContext?.sourceLabel || sourceDisplayLabel(selectedSource);
+    setBusyMessage(`Creating automatic backup & writing edited save to ${targetLabel}...`);
+    try {
+      const res = await window.lightLauncher.saveGarageApplyPc({
+        saveRoot: targetRoot,
+        runtimeLabel: loadedContext?.runtimeLabel || selectedSource?.runtimeLabel
+      });
+      await refreshBackups();
+      await refreshSources();
+      const slotText = cleanSlotIdentifier(res.appliedSlot);
+      onNotify(
+        `Applied ${res.filesWritten} edited file(s) to ${targetLabel}${slotText ? ` (${slotText})` : ''}. Automatic backup saved as ${res.backupName}.`,
+        'success',
+        'Changes Applied'
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), 'error', 'Apply Failed');
     } finally {
       setBusyMessage(null);
     }
@@ -747,11 +992,14 @@ export const SaveEditorWorkspace: React.FC<SaveEditorWorkspaceProps> = ({ onNoti
         setBusyMessage(`Restoring backup ${backup.name}...`);
         try {
           await window.lightLauncher.restoreBackup(backup.zipPath);
-          await window.lightLauncher.saveGarageLoadPc();
+          await window.lightLauncher.saveGarageLoadPc({
+            saveRoot: loadedContext?.saveRoot,
+            runtimeLabel: loadedContext?.runtimeLabel
+          });
           resetPending();
           await refreshEngineState();
           await refreshBackups();
-          onNotify(`Restored backup "${backup.name}" and reloaded PC saves.`, 'success', 'Backup Restored');
+          onNotify(`Restored backup "${backup.name}" and reloaded saves.`, 'success', 'Backup Restored');
         } catch (err) {
           onNotify(err instanceof Error ? err.message : String(err), 'error', 'Backup Restore Failed');
         } finally {
@@ -779,6 +1027,8 @@ export const SaveEditorWorkspace: React.FC<SaveEditorWorkspaceProps> = ({ onNoti
     if (f?.path) handleImportFile(f.path);
   };
 
+  const activeDirToOpen = loadedContext?.saveRoot || selectedSource?.saveRoot || '';
+
   return (
     <div
       className="se-studio-shell"
@@ -803,7 +1053,7 @@ export const SaveEditorWorkspace: React.FC<SaveEditorWorkspaceProps> = ({ onNoti
             <div className="se-drop-card">
               <Upload size={32} style={{ color: 'var(--se-accent-light)' }} />
               <h3>Drop Save File to Import</h3>
-              <p>Supports PC Port ZIP, Xbox container, PS5 save, or decrypted JSAV</p>
+              <p>Supports PC Port ASAV/ZIP, Xbox Series container, PlayStation 5 chives.dat/Slayer, or decrypted JSAV</p>
             </div>
           </motion.div>
         )}
@@ -885,6 +1135,27 @@ export const SaveEditorWorkspace: React.FC<SaveEditorWorkspaceProps> = ({ onNoti
         {/* Clean Sticky Top Toolbar */}
         <header className="se-command-bar">
           <div className="se-command-left">
+            <button
+              type="button"
+              className="se-source-pill-btn"
+              disabled={!engineReady || !!busyMessage}
+              onClick={() => {
+                refreshSources();
+                setSourceModalOpen(true);
+              }}
+              title={
+                loadedContext
+                  ? `${loadedContext.sourceLabel} · ${loadedContext.platformLabel}${loadedContext.saveRoot ? `\n${loadedContext.saveRoot}` : ''}`
+                  : 'Browse all detected LarpCity, Darner, PC, Xbox, PS5 & custom save sources'
+              }
+            >
+              <HardDrive size={13} />
+              <span className="se-source-pill-name">
+                {loadedContext ? loadedContext.sourceLabel : sourceDisplayLabel(selectedSource)}
+              </span>
+              {loadedContext && <span className="se-source-pill-plat">{loadedContext.platformLabel}</span>}
+            </button>
+
             {state?.loaded && slotOptions.length > 0 ? (
               <CustomSelect
                 value={activeSlotFile}
@@ -901,12 +1172,12 @@ export const SaveEditorWorkspace: React.FC<SaveEditorWorkspaceProps> = ({ onNoti
                   }
                 }}
                 placeholder="Select save slot..."
-                style={{ width: 268 }}
+                style={{ width: 224 }}
               />
             ) : (
               <div className="se-command-empty-slot">
                 <Sparkles size={14} style={{ color: 'var(--se-accent-light)' }} />
-                <span>No save loaded</span>
+                <span>Select a save source below</span>
               </div>
             )}
 
@@ -961,21 +1232,23 @@ export const SaveEditorWorkspace: React.FC<SaveEditorWorkspaceProps> = ({ onNoti
                   className="se-btn se-btn-primary se-btn-sm"
                   disabled={!!busyMessage}
                   onClick={handleApplyToPc}
+                  title={
+                    loadedContext?.canDirectApply
+                      ? `Back up and write edited save directly to ${loadedContext.sourceLabel}`
+                      : 'Export edited save archive for your selected platform'
+                  }
                 >
-                  <Save size={14} /> Apply Changes
+                  {loadedContext && !loadedContext.canDirectApply ? (
+                    <>
+                      <Download size={14} /> Export Save
+                    </>
+                  ) : (
+                    <>
+                      <Save size={14} /> Apply Changes
+                    </>
+                  )}
                 </button>
               </>
-            )}
-
-            {!state?.loaded && (
-              <button
-                type="button"
-                className="se-btn se-btn-primary se-btn-sm"
-                disabled={!engineReady || !!busyMessage}
-                onClick={handleLoadPcSave}
-              >
-                <HardDrive size={14} /> Load PC Save
-              </button>
             )}
 
             {/* Compact More Actions Dropdown */}
@@ -984,8 +1257,8 @@ export const SaveEditorWorkspace: React.FC<SaveEditorWorkspaceProps> = ({ onNoti
                 type="button"
                 className="se-btn se-btn-ghost se-btn-sm"
                 onClick={() => setMoreMenuOpen((o) => !o)}
-                aria-label="More actions"
-                title="Import, Export & Save Actions"
+                aria-label="More save actions"
+                title="Sources, Import, Export & Save Actions"
               >
                 <MoreHorizontal size={15} />
               </button>
@@ -998,12 +1271,36 @@ export const SaveEditorWorkspace: React.FC<SaveEditorWorkspaceProps> = ({ onNoti
                     exit={{ opacity: 0, y: 4, scale: 0.97 }}
                     transition={{ duration: 0.14 }}
                   >
-                    <button type="button" onClick={handleLoadPcSave} disabled={!engineReady || !!busyMessage}>
-                      <HardDrive size={14} /> Reload PC Save
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        refreshSources();
+                        setSourceModalOpen(true);
+                      }}
+                    >
+                      <HardDrive size={14} /> Browse Save Sources &amp; Platforms...
+                    </button>
+                    <button type="button" onClick={handleReloadActiveSource} disabled={!engineReady || !!busyMessage}>
+                      <RefreshCw size={14} /> Reload Active Source
                     </button>
                     <button type="button" onClick={() => handleImportFile()} disabled={!engineReady || !!busyMessage}>
-                      <FolderOpen size={14} /> Import Save / ZIP...
+                      <Upload size={14} /> Import Save File (PC / Xbox / PS5)...
                     </button>
+                    <button type="button" onClick={handlePickCustomDir} disabled={!!busyMessage}>
+                      <FolderSearch size={14} /> Change Save Directory...
+                    </button>
+                    {activeDirToOpen && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMoreMenuOpen(false);
+                          window.lightLauncher.openPath(activeDirToOpen).catch((e) => onNotify(String(e), 'error'));
+                        }}
+                      >
+                        <FolderOpen size={14} /> Open Active Save Directory
+                      </button>
+                    )}
                     {state?.loaded && (
                       <>
                         <div className="se-more-divider" />
@@ -1014,7 +1311,10 @@ export const SaveEditorWorkspace: React.FC<SaveEditorWorkspaceProps> = ({ onNoti
                           <Download size={14} /> Export Xbox Series (.zip)
                         </button>
                         <button type="button" onClick={() => handleExportFormat('ps5-file')}>
-                          <Download size={14} /> Export PS5 Save (.zip)
+                          <Download size={14} /> Export PS5 File (.zip)
+                        </button>
+                        <button type="button" onClick={() => handleExportFormat('ps5-container')}>
+                          <Download size={14} /> Export PS5 Container (.zip)
                         </button>
                         <div className="se-more-divider" />
                         <button
@@ -1036,11 +1336,7 @@ export const SaveEditorWorkspace: React.FC<SaveEditorWorkspaceProps> = ({ onNoti
 
         {/* Scrollable Content Viewport */}
         <div className={`se-content-scroll ${pendingCount > 0 ? 'has-pending-bar' : ''}`}>
-          {section === 'runtimes' ? (
-            <div className="se-page-inner">
-              <RuntimesPanel onNotify={onNotify} onRefreshLauncher={onRefreshLauncher} />
-            </div>
-          ) : engineStatus === 'error' ? (
+          {engineStatus === 'error' ? (
             <div className="se-state-hero">
               <AlertTriangle size={38} style={{ color: '#f87171' }} />
               <h2>Save Engine Unavailable</h2>
@@ -1056,31 +1352,39 @@ export const SaveEditorWorkspace: React.FC<SaveEditorWorkspaceProps> = ({ onNoti
               <p>Starting binary parser &amp; ASAV v2 verification engine...</p>
             </div>
           ) : !state?.loaded ? (
-            <div className="se-welcome-stage">
-              <div className="se-welcome-glow" />
-              <SaveEditorMark size={56} />
-              <h1 className="se-welcome-title">Save Editor Studio</h1>
-              <p className="se-welcome-desc">
-                Edit GTA VI PC Port, Xbox, and PS5 saves with binary-preserving ASAV v2 signing, automatic backups,
-                full Undo/Redo, and integrated Darner &amp; LarpCity runtime management.
-              </p>
-              <div className="se-welcome-cta">
-                <button type="button" className="se-btn se-btn-primary se-btn-lg" onClick={handleLoadPcSave}>
-                  <HardDrive size={16} /> Load GTA VI PC Save
-                </button>
-                <button type="button" className="se-btn se-btn-ghost se-btn-lg" onClick={() => handleImportFile()}>
-                  <FolderOpen size={16} /> Import Save Archive
-                </button>
-                <button type="button" className="se-btn se-btn-ghost se-btn-lg" onClick={() => setSection('runtimes')}>
-                  <Cpu size={16} /> Manage Runtimes
-                </button>
-              </div>
-              {pcBackupList.length > 0 && (
-                <div className="se-welcome-backups">
-                  <History size={14} />
-                  <span>{pcBackupList.length} automatic PC save backup(s) available</span>
+            <div className="se-page-inner se-welcome-browser">
+              <div className="se-welcome-banner">
+                <SaveEditorMark size={44} />
+                <div>
+                  <h1 className="se-welcome-title-sm">Save Editor Studio</h1>
+                  <p className="se-welcome-desc-sm">
+                    Select a detected LarpCity, Darner, or custom save directory, or import an external PC Port, Xbox
+                    Series, PlayStation 5, or decrypted JSAV file. Automatic backups are created before any save is
+                    overwritten.
+                  </p>
                 </div>
-              )}
+                {pcBackupList.length > 0 && (
+                  <div className="se-welcome-backups" style={{ marginLeft: 'auto', flexShrink: 0 }}>
+                    <History size={14} />
+                    <span>{pcBackupList.length} backup(s)</span>
+                  </div>
+                )}
+              </div>
+
+              <SaveSourceBrowser
+                sources={sources}
+                selectedSourceId={selectedSourceId}
+                platformFilter={platformFilter}
+                loading={sourcesLoading}
+                busy={!!busyMessage}
+                onSelectSource={handleSelectSourceId}
+                onSelectPlatformFilter={handleSelectPlatformFilter}
+                onLoadDiscoveredSlot={handleLoadDiscoveredSlot}
+                onImportExternal={(plat) => handleImportFile(undefined, plat)}
+                onPickCustomDir={handlePickCustomDir}
+                onRefreshSources={refreshSources}
+                onOpenActiveDir={(dir) => window.lightLauncher.openPath(dir).catch((e) => onNotify(String(e), 'error'))}
+              />
             </div>
           ) : (
             <AnimatePresence mode="wait">
@@ -1177,7 +1481,7 @@ export const SaveEditorWorkspace: React.FC<SaveEditorWorkspaceProps> = ({ onNoti
 
         {/* Compact Non-Overlapping Sticky Bottom Bar */}
         <AnimatePresence>
-          {pendingCount > 0 && section !== 'runtimes' && (
+          {pendingCount > 0 && (
             <div className="se-pending-anchor">
               <motion.div
                 initial={{ opacity: 0, y: 20 }}
@@ -1193,7 +1497,8 @@ export const SaveEditorWorkspace: React.FC<SaveEditorWorkspaceProps> = ({ onNoti
                       {pendingCount} Unsaved Change{pendingCount === 1 ? '' : 's'}
                     </div>
                     <div className="se-pending-sub">
-                      {activeSlot?.label || activeSlotFile} · Ready to commit &amp; sign
+                      {activeSlot?.label || activeSlotFile}
+                      {loadedContext ? ` · ${loadedContext.sourceLabel}` : ''} · Ready to commit &amp; sign
                     </div>
                   </div>
                 </div>
@@ -1227,6 +1532,56 @@ export const SaveEditorWorkspace: React.FC<SaveEditorWorkspaceProps> = ({ onNoti
           )}
         </AnimatePresence>
       </div>
+
+      {/* Save Source & Platform Browser Modal */}
+      <AnimatePresence>
+        {sourceModalOpen && (
+          <motion.div
+            className="se-modal-backdrop"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => setSourceModalOpen(false)}
+          >
+            <motion.div
+              className="se-modal se-modal-xl"
+              initial={{ opacity: 0, scale: 0.96, y: 8 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 8 }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="se-modal-head">
+                <div>
+                  <h3>Save Sources &amp; Platforms</h3>
+                  <span className="se-muted">
+                    Select any detected LarpCity, Darner, or custom save directory, or import a PC Port, Xbox Series,
+                    PlayStation 5, or JSAV save file.
+                  </span>
+                </div>
+                <button type="button" className="se-icon-btn" onClick={() => setSourceModalOpen(false)}>
+                  <X size={16} />
+                </button>
+              </div>
+              <div style={{ padding: '16px 20px', overflowY: 'auto', maxHeight: '72vh' }}>
+                <SaveSourceBrowser
+                  sources={sources}
+                  selectedSourceId={selectedSourceId}
+                  platformFilter={platformFilter}
+                  loading={sourcesLoading}
+                  busy={!!busyMessage}
+                  onSelectSource={handleSelectSourceId}
+                  onSelectPlatformFilter={handleSelectPlatformFilter}
+                  onLoadDiscoveredSlot={handleLoadDiscoveredSlot}
+                  onImportExternal={(plat) => handleImportFile(undefined, plat)}
+                  onPickCustomDir={handlePickCustomDir}
+                  onRefreshSources={refreshSources}
+                  onOpenActiveDir={(dir) => window.lightLauncher.openPath(dir).catch((e) => onNotify(String(e), 'error'))}
+                />
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Review Pending Changes Diff Modal */}
       <AnimatePresence>
@@ -1295,7 +1650,7 @@ export const SaveEditorWorkspace: React.FC<SaveEditorWorkspaceProps> = ({ onNoti
                   <CheckCircle2 size={14} /> Commit to Buffer
                 </button>
                 <button type="button" className="se-btn se-btn-primary" onClick={handleApplyToPc}>
-                  <Save size={14} /> Commit &amp; Apply to PC
+                  <Save size={14} /> {loadedContext?.canDirectApply ? 'Commit & Apply' : 'Commit & Export'}
                 </button>
               </div>
             </motion.div>

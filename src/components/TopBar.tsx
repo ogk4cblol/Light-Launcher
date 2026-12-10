@@ -44,7 +44,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               onClick={() => onSelectTab(t.id)}
             >
               {t.label}
-              {t.id === 'play' && hasUpdate && <span className="nav-badge" title="LarpCity update available" />}
+              {t.id === 'play' && hasUpdate && <span className="nav-badge" title="Runtime update available" />}
               {t.id === 'settings' && hasLauncherUpdate && (
                 <span className="nav-badge" title="Light Launcher update available" />
               )}

@@ -34,6 +34,7 @@ import {
 } from './services/saveManager';
 import { MenyooManager } from './services/menyooManager';
 import { SaveGarageManager } from './services/saveGarageManager';
+import { discoverAllSaveSources } from './services/saveDiscovery';
 import { LauncherUpdater } from './services/launcherUpdater';
 import { DiagnosticsService } from './services/diagnostics';
 import { HardwareInfo, LauncherSettings, LauncherStateSnapshot } from './services/types';
@@ -97,7 +98,7 @@ async function buildStateSnapshot(): Promise<LauncherStateSnapshot> {
     runtimeValid: runtimeCheck.valid,
     runtimeVersion: runtimeCheck.version,
     runtimeMissingFiles: runtimeCheck.missingFiles,
-    gameRunning: larpManager.isGameRunning(),
+    gameRunning: larpManager.isGameRunning() || darnerManager.isRunning(),
     gameLaunching: larpManager.isLaunching(),
     playtime: configManager.getPlaytime(),
     menyoo,
@@ -117,6 +118,7 @@ function createWindow(): void {
   const initH = wasOversizedV12 ? 800 : Math.max(rawH, 620);
 
   mainWindow = new BrowserWindow({
+    title: 'Light Launcher',
     width: initW,
     height: initH,
     x: bounds.x,
@@ -555,7 +557,39 @@ function registerIpcHandlers(): void {
     notifyStateChanged();
   });
 
-  // Save Editor (Headless Backend Bridge + PC Save Workflow)
+  // Save Editor (Headless Save Engine + Multi-Runtime / Multi-Platform Save Discovery)
+  ipcMain.handle('save-editor:discover-sources', () => {
+    const s = configManager.getSettings();
+    const sources = discoverAllSaveSources({
+      larpDir: s.larpDir,
+      darnerDir: s.darnerDir,
+      gameDir: s.gameDir,
+      versionsRootDir: s.versionsRootDir,
+      customSaveDir: s.customSaveDir,
+      saveEditorCustomDir: s.saveEditorCustomDir
+    });
+    return {
+      sources,
+      selectedSourceId: s.saveEditorSourceId || sources[0]?.id || '',
+      platformFilter: s.saveEditorPlatformFilter || 'all',
+      customSaveDir: s.saveEditorCustomDir || ''
+    };
+  });
+
+  ipcMain.handle('save-editor:pick-save-dir', async () => {
+    if (!mainWindow) return { canceled: true, dir: null };
+    const res = await dialog.showOpenDialog(mainWindow, {
+      title: 'Select Save Directory',
+      properties: ['openDirectory']
+    });
+    if (res.canceled || res.filePaths.length === 0) return { canceled: true, dir: null };
+    const dir = res.filePaths[0];
+    const sourceId = `custom:${path.resolve(dir).toLowerCase()}`;
+    configManager.updateSettings({ saveEditorCustomDir: dir, saveEditorSourceId: sourceId });
+    notifyStateChanged();
+    return { canceled: false, dir, sourceId };
+  });
+
   ipcMain.handle('save-garage:status', async () => {
     const s = configManager.getSettings();
     return saveGarageManager.getStatus(s.saveGarageDir, s.larpDir);
@@ -577,37 +611,49 @@ function registerIpcHandlers(): void {
     return saveGarageManager.restart(s.saveGarageDir, s.larpDir);
   });
 
-  ipcMain.handle('save-garage:inspect-pc', async () => {
+  ipcMain.handle('save-garage:inspect-pc', async (_e, overrideSaveRoot?: string) => {
     const s = configManager.getSettings();
-    return saveGarageManager.inspectPcSaves(s.larpDir, s.customSaveDir, s.saveGarageDir);
+    return saveGarageManager.inspectPcSaves(s.larpDir, s.customSaveDir, s.saveGarageDir, overrideSaveRoot);
   });
 
-  ipcMain.handle('save-garage:load-pc', async (_e, slot?: string) => {
-    const s = configManager.getSettings();
-    return saveGarageManager.loadPcSaveIntoEditor({
-      larpDir: s.larpDir,
-      customSaveDir: s.customSaveDir,
-      configuredDir: s.saveGarageDir,
-      slot
-    });
-  });
+  ipcMain.handle(
+    'save-garage:load-pc',
+    async (_e, arg?: string | { slot?: string; saveRoot?: string; runtimeLabel?: string }) => {
+      const s = configManager.getSettings();
+      const opts = typeof arg === 'string' ? { slot: arg } : arg || {};
+      return saveGarageManager.loadPcSaveIntoEditor({
+        larpDir: s.larpDir,
+        customSaveDir: s.customSaveDir,
+        configuredDir: s.saveGarageDir,
+        overrideSaveRoot: opts.saveRoot,
+        runtimeLabel: opts.runtimeLabel,
+        slot: opts.slot
+      });
+    }
+  );
 
-  ipcMain.handle('save-garage:apply-pc', async (_e, targetSlot?: string) => {
-    const s = configManager.getSettings();
-    const rt = validateLarpInstallation(s.larpDir);
-    const res = await saveGarageManager.applyEditedSaveToPc({
-      larpDir: s.larpDir,
-      customSaveDir: s.customSaveDir,
-      backupDir: s.backupDir,
-      runtimeVersion: rt.version || 'unknown',
-      consolePreset: s.consolePreset,
-      retentionCount: s.backupRetentionCount,
-      gameRunning: larpManager.isGameRunning(),
-      targetSlot
-    });
-    notifyStateChanged();
-    return res;
-  });
+  ipcMain.handle(
+    'save-garage:apply-pc',
+    async (_e, arg?: string | { targetSlot?: string; saveRoot?: string; runtimeLabel?: string }) => {
+      const s = configManager.getSettings();
+      const rt = validateLarpInstallation(s.larpDir);
+      const opts = typeof arg === 'string' ? { targetSlot: arg } : arg || {};
+      const res = await saveGarageManager.applyEditedSaveToPc({
+        larpDir: s.larpDir,
+        customSaveDir: s.customSaveDir,
+        overrideSaveRoot: opts.saveRoot,
+        runtimeLabel: opts.runtimeLabel,
+        backupDir: s.backupDir,
+        runtimeVersion: rt.version || 'unknown',
+        consolePreset: s.consolePreset,
+        retentionCount: s.backupRetentionCount,
+        gameRunning: larpManager.isGameRunning() || darnerManager.isRunning(),
+        targetSlot: opts.targetSlot
+      });
+      notifyStateChanged();
+      return res;
+    }
+  );
 
   ipcMain.handle(
     'save-editor:api',
@@ -617,24 +663,36 @@ function registerIpcHandlers(): void {
     }
   );
 
-  ipcMain.handle('save-editor:import-file', async (_e, filePath?: string) => {
-    const s = configManager.getSettings();
-    let chosen = filePath;
-    if (!chosen) {
-      const pick = await dialog.showOpenDialog(mainWindow!, {
-        title: 'Import Save File or Backup Archive',
-        properties: ['openFile'],
-        filters: [
-          { name: 'Save Files & Archives', extensions: ['zip', 'dat', 'sav', 'bin', 'json'] },
-          { name: 'All Files', extensions: ['*'] }
-        ]
-      });
-      if (pick.canceled || pick.filePaths.length === 0) return { ok: false, canceled: true };
-      chosen = pick.filePaths[0];
+  ipcMain.handle(
+    'save-editor:import-file',
+    async (_e, filePath?: string, preferredPlatform?: 'pcport' | 'xbox' | 'ps5') => {
+      const s = configManager.getSettings();
+      let chosen = filePath;
+      if (!chosen) {
+        const pick = await dialog.showOpenDialog(mainWindow!, {
+          title: 'Import Save File or Backup Archive',
+          properties: ['openFile'],
+          filters: [
+            { name: 'Save Files & Archives', extensions: ['zip', 'dat', 'sav', 'bin', 'json'] },
+            { name: 'All Files', extensions: ['*'] }
+          ]
+        });
+        if (pick.canceled || pick.filePaths.length === 0) return { ok: false, canceled: true };
+        chosen = pick.filePaths[0];
+      }
+      const res = await saveGarageManager.importSaveFile(chosen, s.saveGarageDir, s.larpDir, preferredPlatform);
+      return {
+        ok: true,
+        canceled: false,
+        name: res.openedName,
+        slot: res.slot,
+        platform: res.platform,
+        platformLabel: res.platformLabel,
+        compatibilityNote: res.compatibilityNote,
+        filePath: chosen
+      };
     }
-    const res = await saveGarageManager.importSaveFile(chosen, s.saveGarageDir, s.larpDir);
-    return { ok: true, canceled: false, name: res.openedName, slot: res.slot };
-  });
+  );
 
   ipcMain.handle(
     'save-editor:export-file',
@@ -993,6 +1051,52 @@ function registerIpcHandlers(): void {
   }));
   ipcMain.handle('logs:clear', () => diagnostics.clearLogs());
   ipcMain.handle('crashes:get', () => diagnostics.getCrashes());
+  ipcMain.handle('crashes:refresh', () => {
+    const s = configManager.getSettings();
+    return {
+      crashes: diagnostics.refreshCrashes(),
+      crashDir: diagnostics.getCrashDirectory(),
+      runtimeCrashLogs: diagnostics.findVerifiedRuntimeCrashLogs({ larpDir: s.larpDir, darnerDir: s.darnerDir })
+    };
+  });
+  ipcMain.handle('crashes:delete', (_e, id: string) => {
+    const res = diagnostics.deleteCrash(id);
+    if (res.deleted) {
+      diagnostics.log('launcher', `Deleted crash report ${id}.`);
+      notifyStateChanged();
+    }
+    return res;
+  });
+  ipcMain.handle('crashes:clear-all', (_e, clearRuntimeCrashLogs?: boolean) => {
+    const s = configManager.getSettings();
+    const res = diagnostics.clearAllCrashes({
+      clearRuntimeCrashLogs: Boolean(clearRuntimeCrashLogs),
+      larpDir: s.larpDir,
+      darnerDir: s.darnerDir
+    });
+    diagnostics.log(
+      'launcher',
+      `Cleared ${res.clearedCount} crash report(s)${res.removedLogFiles.length ? ` and ${res.removedLogFiles.length} verified crash log file(s)` : ''}.`
+    );
+    notifyStateChanged();
+    return res;
+  });
+  ipcMain.handle('crashes:export-one', async (_e, id: string) => {
+    if (!mainWindow) return null;
+    const res = await dialog.showSaveDialog(mainWindow, {
+      title: 'Export Crash Report',
+      defaultPath: `light-launcher-crash-${id.slice(0, 16)}.txt`,
+      filters: [{ name: 'Text Files', extensions: ['txt'] }]
+    });
+    if (res.canceled || !res.filePath) return null;
+    return diagnostics.exportSingleCrashReport(id, res.filePath);
+  });
+  ipcMain.handle('crashes:open-dir', async () => {
+    const dir = diagnostics.getCrashDirectory();
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    await shell.openPath(dir);
+    return dir;
+  });
   ipcMain.handle('diagnostics:export', async () => {
     if (!mainWindow) return null;
     const res = await dialog.showSaveDialog(mainWindow, {
