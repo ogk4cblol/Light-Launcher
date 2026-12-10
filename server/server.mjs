@@ -181,9 +181,10 @@ async function syncFromGitHub(reason = 'scheduled') {
           log('warn', 'Rejected unsigned or invalidly signed release manifest', { tag: rel.tag_name });
           continue;
         }
-        const installerAsset = assets.find((a) => a.name === manifest.installerFileName);
+        const normName = (s) => String(s || '').toLowerCase().replace(/[\s._-]+/g, '.');
+        const installerAsset = assets.find((a) => normName(a.name) === normName(manifest.installerFileName));
         const portableAsset = manifest.portableFileName
-          ? assets.find((a) => a.name === manifest.portableFileName)
+          ? assets.find((a) => normName(a.name) === normName(manifest.portableFileName))
           : null;
 
         if (!installerAsset) {
