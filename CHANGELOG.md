@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.5.6] - 2026-12-10
+
+### Fixed
+- **Xbox Cloud "Open in Editor" Error Unpacking & Local-Edit Reset**:
+  - Fixed `waitForJob()` and `formatConsoleError()` to properly unpack `{ code, detail }` error objects returned by Save Garage's `JOB['error']` (previously turned into `[object Object]` → `"Action completed."`).
+  - Always closes any active PC local-edit session (`POST /api/local-close`) before opening Xbox Cloud saves into Save Editor, even if UI state was stale.
+
 ## [1.5.5] - 2026-12-09
 
 ### Improved

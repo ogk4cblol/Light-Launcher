@@ -124,7 +124,7 @@ export interface EngineState {
     stage?: string | null;
     elapsed?: number | null;
     stageElapsed?: number | null;
-    error?: string | null;
+    error?: string | { code?: string; detail?: string } | null;
     detail?: string;
     log?: Array<string | { t?: number; m?: string }>;
   } | null;

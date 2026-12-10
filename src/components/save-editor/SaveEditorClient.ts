@@ -184,7 +184,18 @@ export const saveEditorClient = {
     while (Date.now() - start < timeoutMs) {
       const st = await this.getState();
       if (!st.job || st.job.status === 'idle' || st.job.status === 'done') return st;
-      if (st.job.status === 'error') throw new Error(st.job.error || 'Background save job failed');
+      if (st.job.status === 'error') {
+        const errObj = st.job.error;
+        const msg =
+          typeof errObj === 'string'
+            ? errObj
+            : errObj && typeof errObj === 'object'
+              ? errObj.detail
+                ? `${errObj.code || 'error'}: ${errObj.detail}`
+                : errObj.code || 'Background save job failed'
+              : st.job.detail || 'Background save job failed';
+        throw new Error(msg);
+      }
       await new Promise((r) => setTimeout(r, 300));
     }
     throw new Error('Save engine job timed out');

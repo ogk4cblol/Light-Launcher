@@ -62,8 +62,18 @@ function formatLogLine(entry: string | { t?: number; m?: string } | unknown): st
   return String(entry ?? '');
 }
 
-function formatConsoleError(code?: string | null, detail?: string | null): string {
-  const c = (code || '').trim();
+function formatConsoleError(
+  code?: string | { code?: string; detail?: string } | null,
+  detail?: string | null
+): string {
+  let c = '';
+  let d = (detail || '').trim();
+  if (code && typeof code === 'object') {
+    c = (code.code || '').trim();
+    if (!d && code.detail) d = String(code.detail).trim();
+  } else if (typeof code === 'string') {
+    c = code.trim();
+  }
   const map: Record<string, string> = {
     xbox_signed_out:
       'No Xbox account is signed in to the Windows Xbox app. Click "Open Windows Xbox App", sign in with your Microsoft account, then click "Sign In with Xbox" again.',
@@ -80,10 +90,12 @@ function formatConsoleError(code?: string | null, detail?: string | null): strin
     xbox_cloud_locked:
       'Your GTA VI Xbox cloud save is currently locked because the game is still running on your Xbox or PC. Close GTA VI first and retry.',
     xbox_service_busy: 'Xbox Live servers are temporarily busy. Wait a moment and try again.',
-    xbox_windows_arm: 'Xbox Cloud sign-in is not yet supported on Windows ARM64 devices.'
+    xbox_windows_arm: 'Xbox Cloud sign-in is not yet supported on Windows ARM64 devices.',
+    xbox_keys_missing: 'Xbox ASAV v2 keys are not installed yet. Check your internet connection and retry.',
+    busy: 'Another save session is currently open in the editor. Please retry.'
   };
   if (c && map[c]) return map[c];
-  if (detail && detail.trim()) return detail.trim();
+  if (d) return c && !d.includes(c) ? `${c}: ${d}` : d;
   if (c) return c;
   return 'Transfer failed.';
 }
@@ -190,8 +202,8 @@ export const ConsoleTransferPanel: React.FC<ConsoleTransferPanelProps> = ({
 
   const handleXboxOpenEditor = (preferredSlot?: string) =>
     run(`xbox-editor${preferredSlot ? `-${preferredSlot}` : ''}`, async () => {
-      // Close any active PC local-edit session first so the engine doesn't reject with "busy"
-      if (engineState?.localEdit && !engineState?.xboxCloudSession) {
+      // Always close any active PC local-edit session first so the engine never rejects with "busy"
+      if (!engineState?.xboxCloudSession) {
         await saveEditorClient.closeLocalEdit().catch(() => {});
       }
       await saveEditorClient.xboxOpenEditor(true);
