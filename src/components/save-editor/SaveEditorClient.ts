@@ -144,7 +144,7 @@ export const saveEditorClient = {
     return api('GET', `/api/savedata?${qs.toString()}`);
   },
 
-  getTeleportGround(x: number, y: number): Promise<{ z: number; min?: number; max?: number }> {
+  getTeleportGround(x: number, y: number): Promise<{ z: number; min?: number; max?: number; problem?: string }> {
     return api('GET', `/api/teleport/ground?x=${encodeURIComponent(x)}&y=${encodeURIComponent(y)}`);
   },
 

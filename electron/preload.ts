@@ -41,6 +41,18 @@ const api = {
   clearDownloadCache: () => ipcRenderer.invoke('runtime:clear-download-cache'),
   runNvidiaHeapFix: () => ipcRenderer.invoke('runtime:nv-heap-fix'),
 
+  // Unified Runtime Management (Darner + LarpCity)
+  inspectAllRuntimes: () => ipcRenderer.invoke('runtime:inspect-all'),
+  darnerInstall: (opts?: { targetDir?: string; targetVersion?: string }) =>
+    ipcRenderer.invoke('darner:install', opts),
+  darnerInstallDeps: (kind: 'fsr' | 'd3d12') => ipcRenderer.invoke('darner:install-deps', kind),
+  darnerUninstallPreview: () => ipcRenderer.invoke('darner:uninstall-preview'),
+  darnerUninstall: () => ipcRenderer.invoke('darner:uninstall'),
+  darnerLaunch: () => ipcRenderer.invoke('darner:launch'),
+  larpUninstallPreview: () => ipcRenderer.invoke('larp:uninstall-preview'),
+  larpUninstall: () => ipcRenderer.invoke('larp:uninstall'),
+  larpAutoDetect: () => ipcRenderer.invoke('larp:auto-detect'),
+
   // Downloads
   pauseDownload: (id: string) => ipcRenderer.invoke('downloads:pause', id),
   resumeDownload: (id: string) => ipcRenderer.invoke('downloads:resume', id),

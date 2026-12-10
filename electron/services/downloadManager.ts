@@ -13,10 +13,12 @@ const ALLOWED_DOWNLOAD_HOSTS = new Set([
   'objects.githubusercontent.com',
   'release-assets.githubusercontent.com',
   'github-releases.githubusercontent.com',
-  'codeload.github.com'
+  'codeload.github.com',
+  'git.gtahub.st',
+  'lucia.best'
 ]);
 
-export function validateDownloadUrl(rawUrl: string): void {
+export function validateDownloadUrl(rawUrl: string, isTrustedRedirect = false): void {
   let parsed: URL;
   try {
     parsed = new URL(rawUrl);
@@ -26,7 +28,18 @@ export function validateDownloadUrl(rawUrl: string): void {
   if (parsed.protocol !== 'https:') {
     throw new Error(`Blocked non-HTTPS download URL: ${rawUrl}`);
   }
-  if (!ALLOWED_DOWNLOAD_HOSTS.has(parsed.hostname.toLowerCase())) {
+  const host = parsed.hostname.toLowerCase();
+  if (
+    host === 'localhost' ||
+    host === '127.0.0.1' ||
+    host === '::1' ||
+    host.startsWith('10.') ||
+    host.startsWith('192.168.') ||
+    /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)
+  ) {
+    throw new Error(`Blocked local/private download host: ${parsed.hostname}`);
+  }
+  if (!isTrustedRedirect && !ALLOWED_DOWNLOAD_HOSTS.has(host)) {
     throw new Error(`Blocked untrusted download host: ${parsed.hostname}`);
   }
 }
@@ -313,7 +326,7 @@ export class DownloadManager {
         return;
       }
       const targetUrl = redirectUrl || task.url;
-      validateDownloadUrl(targetUrl);
+      validateDownloadUrl(targetUrl, redirectDepth > 0);
 
       const resumeOffset = fs.existsSync(partPath) ? fs.statSync(partPath).size : 0;
       const headers: Record<string, string> = {

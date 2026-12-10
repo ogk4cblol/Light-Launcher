@@ -19,6 +19,7 @@ export function getDefaultSettings(appDataDir?: string): LauncherSettings {
     onboardingCompleted: false,
     gameDir: '',
     larpDir: '',
+    darnerDir: '',
     versionsRootDir: path.join(base, 'runtimes'),
     downloadCacheDir: path.join(base, 'downloads'),
     backupDir: path.join(base, 'backups'),
@@ -67,8 +68,8 @@ export function getDefaultSettings(appDataDir?: string): LauncherSettings {
     language: 'en',
     sidebarCollapsed: false,
     windowBounds: {
-      width: 1440,
-      height: 900
+      width: 1280,
+      height: 800
     }
   };
 }

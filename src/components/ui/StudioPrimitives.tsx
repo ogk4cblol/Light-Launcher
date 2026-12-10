@@ -102,7 +102,17 @@ export const SearchField: React.FC<{
 
 export const PillBadge: React.FC<{
   children: React.ReactNode;
-  tone?: 'neutral' | 'purple' | 'green' | 'amber' | 'red';
-}> = ({ children, tone = 'neutral' }) => (
-  <span className={`se-pill se-pill-${tone}`}>{children}</span>
-);
+  tone?: 'neutral' | 'purple' | 'green' | 'amber' | 'red' | 'success' | 'warning' | 'muted' | 'info' | 'accent';
+}> = ({ children, tone = 'neutral' }) => {
+  const mapped =
+    tone === 'success'
+      ? 'green'
+      : tone === 'warning'
+        ? 'amber'
+        : tone === 'muted'
+          ? 'neutral'
+          : tone === 'info' || tone === 'accent'
+            ? 'purple'
+            : tone;
+  return <span className={`se-pill se-pill-${mapped}`}>{children}</span>;
+};

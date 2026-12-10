@@ -15,6 +15,7 @@ export interface LauncherSettings {
   onboardingCompleted: boolean;
   gameDir: string;
   larpDir: string;
+  darnerDir: string;
   versionsRootDir: string;
   downloadCacheDir: string;
   backupDir: string;

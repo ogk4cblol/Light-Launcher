@@ -555,7 +555,12 @@ export class SaveGarageManager {
     customSaveDir?: string;
     configuredDir?: string;
     slot?: string;
-  }): Promise<{ opened: SaveGaragePcSaveInfo; allSaves: SaveGaragePcSaveInfo[] }> {
+  }): Promise<{
+    opened: SaveGaragePcSaveInfo;
+    loadedSlot: string;
+    title: string;
+    allSaves: SaveGaragePcSaveInfo[];
+  }> {
     const url = await this.ensureReadyWithKeys(opts.configuredDir, opts.larpDir);
     const inspected = await this.inspectPcSaves(opts.larpDir, opts.customSaveDir, opts.configuredDir);
 
@@ -599,8 +604,17 @@ export class SaveGarageManager {
       );
     }
 
-    this.onLog(`Loaded PC save ${chosen.slot} ("${chosen.title}") into Save Garage.`);
-    return { opened: chosen, allSaves: inspected.saves };
+    const resolvedSlot = (chosen.slot || chosen.id || '').trim();
+    const resolvedTitle = (chosen.title || '').trim();
+    this.onLog(
+      `Loaded PC save${resolvedSlot ? ` ${resolvedSlot}` : ''}${resolvedTitle ? ` ("${resolvedTitle}")` : ''} into Save Editor.`
+    );
+    return {
+      opened: chosen,
+      loadedSlot: resolvedSlot,
+      title: resolvedTitle,
+      allSaves: inspected.saves
+    };
   }
 
   /**

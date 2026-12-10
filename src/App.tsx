@@ -21,7 +21,7 @@ import { SettingsView } from './components/SettingsView';
 import { CrashView, LogView } from './components/LogAndCrashViews';
 import { OnboardingWizard, UpdateModal, VersionsModal } from './components/Modals';
 import { ConfirmDialog } from './components/ui/ConfirmDialog';
-import { ToastCenter, ToastItem, ToastTone } from './components/ui/ToastCenter';
+import { sanitizeNotificationText, ToastCenter, ToastItem, ToastTone } from './components/ui/ToastCenter';
 
 export default function App() {
   const [state, setState] = useState<LauncherStateSnapshot | null>(null);
@@ -44,11 +44,10 @@ export default function App() {
   const [stopConfirmOpen, setStopConfirmOpen] = useState(false);
 
   const pushToast = useCallback((message: string, tone: ToastTone = 'info', title?: string) => {
+    const safeMessage = sanitizeNotificationText(message, 'Action completed.');
+    const safeTitle = title ? sanitizeNotificationText(title) : undefined;
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    setToasts((prev) => [...prev.slice(-4), { id, message, tone, title }]);
-    setTimeout(() => {
-      setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 4400);
+    setToasts((prev) => [...prev.slice(-4), { id, message: safeMessage, tone, title: safeTitle }]);
   }, []);
 
   const dismissToast = useCallback((id: string) => {
@@ -244,14 +243,16 @@ export default function App() {
   return (
     <MotionConfig reducedMotion={state.settings.reducedMotion ? 'always' : 'user'}>
       <div className={`app-shell ${isMaximized ? 'maximized' : ''} ${activeTab === 'save-garage' ? 'studio-active' : ''}`}>
-        <Sidebar
-          state={state}
-          iconDataUrl={iconUrl}
-          collapsed={state.settings.sidebarCollapsed || activeTab === 'save-garage'}
-          onToggleCollapse={() => updateSettings({ sidebarCollapsed: !state.settings.sidebarCollapsed })}
-          onSelectLibrary={() => setActiveTab('play')}
-          onShortcut={(k) => handleShortcut(k)}
-        />
+        {activeTab !== 'save-garage' && (
+          <Sidebar
+            state={state}
+            iconDataUrl={iconUrl}
+            collapsed={state.settings.sidebarCollapsed}
+            onToggleCollapse={() => updateSettings({ sidebarCollapsed: !state.settings.sidebarCollapsed })}
+            onSelectLibrary={() => setActiveTab('play')}
+            onShortcut={(k) => handleShortcut(k)}
+          />
+        )}
 
         <main className="main-stage" onMouseMove={handleMouseMove}>
           <div className="hero-bg-wrap">
@@ -465,7 +466,7 @@ export default function App() {
                   height: '100%'
                 }}
               >
-                <SaveEditorWorkspace onNotify={pushToast} />
+                <SaveEditorWorkspace onNotify={pushToast} onRefreshLauncher={refreshState} />
               </div>
             )}
           </div>

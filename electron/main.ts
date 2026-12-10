@@ -5,9 +5,23 @@ import { execFile } from 'child_process';
 import { ConfigManager, readLarpOptionsIni, writeLarpGameDirTxt, writeLarpOptionsIni } from './services/config';
 import { detectHardware } from './services/hardware';
 import { autoDetectDirectories, validateGameDirectory } from './services/gameValidator';
-import { fetchGitHubReleases, resolveInstallPlan } from './services/releaseResolver';
+import { fetchGitHubReleases, fetchGitHubTags, resolveInstallPlan } from './services/releaseResolver';
 import { DownloadManager } from './services/downloadManager';
-import { LarpManager, validateLarpInstallation } from './services/larpManager';
+import {
+  buildLarpUninstallPreview,
+  detectLarpInstallations,
+  LarpManager,
+  safeUninstallLarp,
+  validateLarpInstallation
+} from './services/larpManager';
+import {
+  buildDarnerUninstallPreview,
+  compareDarnerVersions,
+  DarnerManager,
+  fetchDarnerReleases,
+  inspectDarnerInstallation,
+  resolveDarnerInstallDir
+} from './services/darnerManager';
 import {
   createSaveBackup,
   deleteSaveContainer,
@@ -29,6 +43,7 @@ let configManager: ConfigManager;
 let diagnostics: DiagnosticsService;
 let downloadManager: DownloadManager;
 let larpManager: LarpManager;
+let darnerManager: DarnerManager;
 let menyooManager: MenyooManager;
 let saveGarageManager: SaveGarageManager;
 let launcherUpdater: LauncherUpdater;
@@ -94,20 +109,20 @@ function createWindow(): void {
   const settings = configManager.getSettings();
   const bounds = settings.windowBounds;
 
-  const rawW = bounds.width || 1440;
-  const rawH = bounds.height || 900;
-  // Smoothly upgrade legacy <= 1280x800 default bounds to the spacious 1440x900 layout
-  const isLegacyDefault = rawW <= 1280 && rawH <= 800;
-  const initW = isLegacyDefault ? 1440 : Math.max(rawW, 1080);
-  const initH = isLegacyDefault ? 900 : Math.max(rawH, 720);
+  const rawW = bounds.width || 1280;
+  const rawH = bounds.height || 800;
+  // Restore compact 1280x800 launcher sizing (reverting oversized 1440-wide v1.2 default)
+  const wasOversizedV12 = rawW >= 1400 && !bounds.maximized && bounds.height <= 920;
+  const initW = wasOversizedV12 ? 1280 : Math.max(rawW, 960);
+  const initH = wasOversizedV12 ? 800 : Math.max(rawH, 620);
 
   mainWindow = new BrowserWindow({
     width: initW,
     height: initH,
     x: bounds.x,
     y: bounds.y,
-    minWidth: 1080,
-    minHeight: 720,
+    minWidth: 960,
+    minHeight: 620,
     frame: false,
     backgroundColor: '#0c0d11',
     icon: path.join(__dirname, '..', 'assets', 'icon.ico'),
@@ -614,10 +629,11 @@ function registerIpcHandlers(): void {
           { name: 'All Files', extensions: ['*'] }
         ]
       });
-      if (pick.canceled || pick.filePaths.length === 0) return null;
+      if (pick.canceled || pick.filePaths.length === 0) return { ok: false, canceled: true };
       chosen = pick.filePaths[0];
     }
-    return saveGarageManager.importSaveFile(chosen, s.saveGarageDir, s.larpDir);
+    const res = await saveGarageManager.importSaveFile(chosen, s.saveGarageDir, s.larpDir);
+    return { ok: true, canceled: false, name: res.openedName, slot: res.slot };
   });
 
   ipcMain.handle(
@@ -637,10 +653,206 @@ function registerIpcHandlers(): void {
           { name: 'All Files', extensions: ['*'] }
         ]
       });
-      if (saveDlg.canceled || !saveDlg.filePath) return null;
-      return saveGarageManager.exportEditedSaveToFile(target, saveDlg.filePath, targetSlot);
+      if (saveDlg.canceled || !saveDlg.filePath) return { ok: false, canceled: true };
+      const res = await saveGarageManager.exportEditedSaveToFile(target, saveDlg.filePath, targetSlot);
+      return { ok: true, canceled: false, savedPath: res.destPath, bytes: res.bytes };
     }
   );
+
+  // Unified Runtime Management (Darner + LarpCity Auto-Detection, Install, Update, Repair, Safe Uninstall)
+  ipcMain.handle('runtime:inspect-all', async () => {
+    const s = configManager.getSettings();
+    const hw = await getHardware();
+    const gpuVendor = s.preferredGpuVendor === 'auto' ? hw.recommendedGpuBuild : s.preferredGpuVendor;
+
+    // Auto-detect LarpCity even if installed outside Save Editor
+    const detectedLarpPaths = detectLarpInstallations(s.larpDir);
+    const activeLarpDir =
+      (s.larpDir && fs.existsSync(path.join(s.larpDir, 'bin', 'larp.exe')) ? s.larpDir : null) ||
+      detectedLarpPaths[0] ||
+      s.larpDir ||
+      '';
+    if (activeLarpDir && activeLarpDir !== s.larpDir && fs.existsSync(path.join(activeLarpDir, 'bin', 'larp.exe'))) {
+      configManager.updateSettings({ larpDir: activeLarpDir });
+    }
+
+    const larpCheck = validateLarpInstallation(activeLarpDir);
+    const darnerStatus = await inspectDarnerInstallation({
+      gameDir: s.gameDir,
+      configuredDarnerDir: s.darnerDir,
+      larpDir: activeLarpDir
+    });
+    if (darnerStatus.installed && darnerStatus.installDir && darnerStatus.installDir !== s.darnerDir) {
+      configManager.updateSettings({ darnerDir: darnerStatus.installDir });
+    }
+
+    const [darnerFeed, larpFeed, larpTags] = await Promise.all([
+      fetchDarnerReleases(15),
+      fetchGitHubReleases(s.larpRepoSlug),
+      fetchGitHubTags(s.larpRepoSlug, 10)
+    ]);
+
+    const larpPlan = resolveInstallPlan(larpFeed.releases, {
+      gpuVendor,
+      channel: s.releaseChannel,
+      installedBaseVersion: larpCheck.manifest?.baseVersion || larpCheck.version,
+      installedGpuVendor: larpCheck.gpuVendor === 'unknown' ? null : larpCheck.gpuVendor
+    });
+
+    // Determine Darner version match (if installed externally, compare SHA or tag)
+    const darnerLatestTag = darnerFeed.latest?.tagName || null;
+    const darnerUpdateAvailable = Boolean(
+      darnerStatus.installed &&
+        darnerLatestTag &&
+        (!darnerStatus.manifest?.version ||
+          compareDarnerVersions(darnerLatestTag, darnerStatus.manifest.version) > 0)
+    );
+
+    const larpLatestTag = larpPlan.resolvable
+      ? larpPlan.targetVersion
+      : larpTags.tags[0]?.name || null;
+    const larpUpdateAvailable = Boolean(
+      larpCheck.valid &&
+        larpPlan.resolvable &&
+        larpPlan.targetVersion &&
+        larpPlan.targetVersion !== larpCheck.version
+    );
+
+    const larpConflicts: string[] = [];
+    if (
+      activeLarpDir &&
+      darnerStatus.installed &&
+      path.resolve(activeLarpDir).toLowerCase() === path.resolve(darnerStatus.installDir).toLowerCase()
+    ) {
+      larpConflicts.push('LarpCity and Darner share the same folder. Separate directories are recommended.');
+    }
+
+    return {
+      darner: {
+        status: darnerStatus,
+        latestRelease: darnerFeed.latest,
+        releases: darnerFeed.releases,
+        updateAvailable: darnerUpdateAvailable,
+        fetchError: darnerFeed.error,
+        running: darnerManager.isRunning()
+      },
+      larp: {
+        installed: larpCheck.valid || Boolean(activeLarpDir && fs.existsSync(path.join(activeLarpDir, 'bin', 'larp.exe'))),
+        valid: larpCheck.valid,
+        installDir: activeLarpDir,
+        installedVersion: larpCheck.version,
+        gpuVendor: larpCheck.gpuVendor,
+        missingFiles: larpCheck.missingFiles,
+        manifest: larpCheck.manifest,
+        detectedExternally: Boolean(larpCheck.valid && !larpCheck.manifest),
+        detectedPaths: detectedLarpPaths,
+        conflicts: larpConflicts,
+        latestVersion: larpLatestTag,
+        updateAvailable: larpUpdateAvailable,
+        plan: larpPlan,
+        releases: larpFeed.releases,
+        tags: larpTags.tags,
+        fetchError: larpFeed.error,
+        running: larpManager.isGameRunning()
+      },
+      hardware: {
+        gpuName: hw.primaryGpu.name,
+        gpuVendor: hw.primaryGpu.vendor,
+        osVersion: hw.osVersion
+      }
+    };
+  });
+
+  ipcMain.handle('darner:install', async (_e, opts?: { targetDir?: string; targetVersion?: string }) => {
+    const s = configManager.getSettings();
+    const targetDir = opts?.targetDir || resolveDarnerInstallDir({ gameDir: s.gameDir, configuredDarnerDir: s.darnerDir });
+    const manifest = await darnerManager.installOrUpdate({
+      targetDir,
+      downloadCacheDir: s.downloadCacheDir,
+      downloadManager,
+      targetVersion: opts?.targetVersion,
+      larpDir: s.larpDir,
+      onLog: (m, l) => diagnostics.log('runtime', m, l)
+    });
+    configManager.updateSettings({ darnerDir: targetDir });
+    notifyStateChanged();
+    return manifest;
+  });
+
+  ipcMain.handle('darner:install-deps', async (_e, kind: 'fsr' | 'd3d12') => {
+    const s = configManager.getSettings();
+    const status = await inspectDarnerInstallation({ gameDir: s.gameDir, configuredDarnerDir: s.darnerDir, larpDir: s.larpDir });
+    if (!status.installed) throw new Error('Install Darner first before installing optional dependencies.');
+    const res = await darnerManager.installDependency({
+      installDir: status.installDir,
+      kind,
+      onLog: (m, l) => diagnostics.log('runtime', m, l)
+    });
+    notifyStateChanged();
+    return res;
+  });
+
+  ipcMain.handle('darner:uninstall-preview', async () => {
+    const s = configManager.getSettings();
+    const status = await inspectDarnerInstallation({ gameDir: s.gameDir, configuredDarnerDir: s.darnerDir, larpDir: s.larpDir });
+    return buildDarnerUninstallPreview(status.installDir);
+  });
+
+  ipcMain.handle('darner:uninstall', async () => {
+    const s = configManager.getSettings();
+    const status = await inspectDarnerInstallation({ gameDir: s.gameDir, configuredDarnerDir: s.darnerDir, larpDir: s.larpDir });
+    if (!status.installed) throw new Error('No Darner installation was found to uninstall.');
+    const res = darnerManager.uninstall({
+      installDir: status.installDir,
+      onLog: (m, l) => diagnostics.log('runtime', m, l)
+    });
+    notifyStateChanged();
+    return res;
+  });
+
+  ipcMain.handle('darner:launch', async () => {
+    const s = configManager.getSettings();
+    const status = await inspectDarnerInstallation({ gameDir: s.gameDir, configuredDarnerDir: s.darnerDir, larpDir: s.larpDir });
+    if (!status.installed) throw new Error('Install Darner first before launching.');
+    darnerManager.launchDarner({
+      installDir: status.installDir,
+      onLog: (m, l) => diagnostics.log('game', m, l),
+      onExited: () => notifyStateChanged()
+    });
+    notifyStateChanged();
+    return { ok: true };
+  });
+
+  ipcMain.handle('larp:uninstall-preview', () => {
+    const s = configManager.getSettings();
+    const dir = s.larpDir || detectLarpInstallations()[0] || '';
+    if (!dir) return { installDir: '', itemsToRemove: [], preservedItems: [] };
+    return buildLarpUninstallPreview(dir);
+  });
+
+  ipcMain.handle('larp:uninstall', () => {
+    if (larpManager.isGameRunning()) {
+      throw new Error('Close GTA VI before uninstalling LarpCity.');
+    }
+    const s = configManager.getSettings();
+    const dir = s.larpDir || detectLarpInstallations()[0] || '';
+    if (!dir || !fs.existsSync(dir)) {
+      throw new Error('No LarpCity installation directory was found.');
+    }
+    const res = safeUninstallLarp(dir, (m, l) => diagnostics.log('runtime', m, l));
+    notifyStateChanged();
+    return res;
+  });
+
+  ipcMain.handle('larp:auto-detect', () => {
+    const s = configManager.getSettings();
+    const larpPaths = detectLarpInstallations(s.larpDir);
+    if (larpPaths[0] && larpPaths[0] !== s.larpDir) {
+      configManager.updateSettings({ larpDir: larpPaths[0] });
+      notifyStateChanged();
+    }
+    return { larpPaths };
+  });
 
   // Menyoo & Mods
   ipcMain.handle('mods:menyoo-check', async () => {
@@ -807,6 +1019,7 @@ app.whenReady().then(async () => {
     }
   });
   larpManager = new LarpManager();
+  darnerManager = new DarnerManager();
   menyooManager = new MenyooManager();
   saveGarageManager = new SaveGarageManager((msg, level) => {
     diagnostics.log('save', msg, level || 'info');
@@ -842,21 +1055,35 @@ app.whenReady().then(async () => {
     }
   );
 
-  // Auto-detect directories on first launch if none set yet (never hardcoding usernames)
+  // Auto-detect Game, LarpCity, and Darner directories whenever missing or invalid
   const s = configManager.getSettings();
-  if (!s.gameDir && !s.larpDir) {
+  const patch: Partial<LauncherSettings> = {};
+  if (!s.gameDir || !fs.existsSync(path.join(s.gameDir, 'game_scarlett_master.exe'))) {
     const detected = autoDetectDirectories();
-    const patch: Partial<LauncherSettings> = {};
     if (detected.gameDirs[0]) patch.gameDir = detected.gameDirs[0];
-    if (detected.larpDirs[0]) {
-      patch.larpDir = detected.larpDirs[0];
-      const ini = readLarpOptionsIni(detected.larpDirs[0]);
+  }
+  if (!s.larpDir || !fs.existsSync(path.join(s.larpDir, 'bin', 'larp.exe'))) {
+    const detectedLarp = detectLarpInstallations(s.larpDir);
+    if (detectedLarp[0]) {
+      patch.larpDir = detectedLarp[0];
+      const ini = readLarpOptionsIni(detectedLarp[0]);
       patch.frameRate = ini.frameRate;
       patch.streamBudget = ini.streamBudget;
     }
-    if (Object.keys(patch).length > 0) {
-      configManager.updateSettings(patch);
+  }
+  const effectiveGameDir = patch.gameDir || s.gameDir;
+  if (!s.darnerDir || !fs.existsSync(path.join(s.darnerDir, 'darner.exe'))) {
+    const darnerInspect = await inspectDarnerInstallation({
+      gameDir: effectiveGameDir,
+      configuredDarnerDir: s.darnerDir,
+      larpDir: patch.larpDir || s.larpDir
+    });
+    if (darnerInspect.installed) {
+      patch.darnerDir = darnerInspect.installDir;
     }
+  }
+  if (Object.keys(patch).length > 0) {
+    configManager.updateSettings(patch);
   }
 
   setupSaveWatcher(configManager.getSettings().larpDir, configManager.getSettings().customSaveDir);

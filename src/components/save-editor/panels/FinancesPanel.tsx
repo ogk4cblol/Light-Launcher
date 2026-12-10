@@ -1,6 +1,6 @@
 import React from 'react';
-import { Banknote, Building2, Coins, PiggyBank, RotateCcw, Vault } from 'lucide-react';
-import { PillBadge, StudioCard } from '../../ui/StudioPrimitives';
+import { AlertTriangle, Banknote, Building2, Coins, PiggyBank, RotateCcw, Vault } from 'lucide-react';
+import { PillBadge } from '../../ui/StudioPrimitives';
 import { EngineSlotSummary, MoneyItem, PendingPatch } from '../types';
 
 interface FinancesPanelProps {
@@ -11,31 +11,32 @@ interface FinancesPanelProps {
 
 const KIND_META: Record<string, { label: string; desc: string; Icon: React.FC<{ size?: number }> }> = {
   cash: { label: 'Wallet Cash', desc: 'On-hand cash immediately available in free roam', Icon: Banknote },
-  bank: { label: 'BuckMe Bank Checking', desc: 'Primary bank balance (supports extended stack headroom)', Icon: Building2 },
-  savings: { label: 'Savings Account', desc: 'Secondary high-limit reserve account', Icon: PiggyBank },
-  stash: { label: 'Safehouse Stash', desc: 'Physical cash stored inside safehouse containers', Icon: Vault },
+  bank: { label: 'BuckMe Bank Checking', desc: 'Primary bank account (supports extended stack headroom)', Icon: Building2 },
+  savings: { label: 'Savings Account', desc: 'Secondary reserve balance', Icon: PiggyBank },
+  stash: { label: 'Safehouse Stash', desc: 'Physical cash stored in safehouse containers', Icon: Vault },
   pending: { label: 'Pending Deposits', desc: 'Unclaimed heist/activity payouts awaiting clearance', Icon: Coins }
 };
 
 export const FinancesPanel: React.FC<FinancesPanelProps> = ({ slot, pending, onUpdatePending }) => {
-  const byChar: Array<{ inv: number; name: string; subtitle: string; items: MoneyItem[] }> = [
+  const byChar: Array<{ inv: number; name: string; accent: string; items: MoneyItem[] }> = [
     {
       inv: 0,
       name: 'Lucia Caminos',
-      subtitle: 'Primary Protagonist #1 · Inventory 0',
+      accent: '#a855f7',
       items: slot.items.filter((i) => i.inv === 0)
     },
     {
       inv: 1,
       name: 'Jason Duval',
-      subtitle: 'Primary Protagonist #2 · Inventory 1',
+      accent: '#38bdf8',
       items: slot.items.filter((i) => i.inv === 1)
     }
   ];
 
   const setAmount = (item: MoneyItem, nextVal: number, useStacks = false) => {
-    const cap = item.kind === 'bank' && useStacks && item.maxStacks ? item.maxStacks : Math.max(item.max, item.value);
-    const clamped = Math.max(0, Math.min(Math.round(nextVal), cap));
+    const standardCap = item.kind === 'bank' && useStacks && item.maxStacks ? item.maxStacks : item.max;
+    const hardCeiling = Math.max(standardCap, item.value, 2_147_000_000);
+    const clamped = Math.max(0, Math.min(Math.round(nextVal), hardCeiling));
     const key = `${item.inv}:${item.idx}`;
 
     onUpdatePending((prev) => {
@@ -68,21 +69,27 @@ export const FinancesPanel: React.FC<FinancesPanelProps> = ({ slot, pending, onU
     <div className="se-panel-flow">
       <div className="se-section-intro">
         <div>
-          <h2 className="se-view-heading">Finances &amp; Economy</h2>
+          <h2 className="se-view-heading">Finances &amp; Bank</h2>
           <p className="se-view-sub">
-            Adjust cash, bank accounts, savings, and stashes for Lucia and Jason. Values automatically respect safe game caps.
+            Character-specific accounts for Lucia and Jason. Standard game soft caps are displayed transparently alongside existing edited balances.
           </p>
         </div>
       </div>
 
       <div className="se-char-fin-grid">
         {byChar.map((char) => (
-          <StudioCard
-            key={char.inv}
-            title={char.name}
-            subtitle={char.subtitle}
-            badge={<PillBadge tone="purple">{char.items.length} accounts</PillBadge>}
-          >
+          <section key={char.inv} className="se-flat-section">
+            <div className="se-flat-head">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <span className="se-char-dot" style={{ background: char.accent }} />
+                <div>
+                  <h3>{char.name}</h3>
+                  <p>Inventory {char.inv}</p>
+                </div>
+              </div>
+              <PillBadge tone="purple">{char.items.length} accounts</PillBadge>
+            </div>
+
             {char.items.length === 0 ? (
               <div className="se-empty-inline">
                 <span>No currency accounts initialized for {char.name} in this save yet.</span>
@@ -94,7 +101,8 @@ export const FinancesPanel: React.FC<FinancesPanelProps> = ({ slot, pending, onU
                   const staged = pending.money[key];
                   const curVal = staged ? staged.newValue : item.value;
                   const useStacks = Boolean(staged?.stacks);
-                  const maxAllowed = item.kind === 'bank' && useStacks && item.maxStacks ? item.maxStacks : item.max;
+                  const standardCap = item.kind === 'bank' && useStacks && item.maxStacks ? item.maxStacks : item.max;
+                  const aboveSoftCap = curVal > standardCap;
                   const meta = KIND_META[item.kind] || {
                     label: item.kind.toUpperCase(),
                     desc: 'Currency balance',
@@ -107,13 +115,21 @@ export const FinancesPanel: React.FC<FinancesPanelProps> = ({ slot, pending, onU
                     <div key={key} className={`se-money-row ${staged ? 'staged' : ''}`}>
                       <div className="se-money-head">
                         <div className="se-money-title-group">
-                          <span className="se-money-ico"><Icon size={16} /></span>
+                          <span className="se-money-ico"><Icon size={15} /></span>
                           <div>
                             <div className="se-money-name">
                               {meta.label}
                               {item.experimental && <PillBadge tone="amber">Experimental</PillBadge>}
                             </div>
-                            <div className="se-money-desc">{meta.desc}</div>
+                            <div className="se-money-desc">
+                              {aboveSoftCap ? (
+                                <span className="se-cap-note">
+                                  <AlertTriangle size={11} /> Above normal ${standardCap.toLocaleString()} in-game soft cap
+                                </span>
+                              ) : (
+                                `${meta.desc} · Soft cap $${standardCap.toLocaleString()}`
+                              )}
+                            </div>
                           </div>
                         </div>
                         <div className="se-money-right">
@@ -127,7 +143,7 @@ export const FinancesPanel: React.FC<FinancesPanelProps> = ({ slot, pending, onU
                             <button
                               type="button"
                               className="se-icon-btn"
-                              title="Reset field"
+                              title={`Revert to original ($${item.value.toLocaleString()})`}
                               onClick={() => resetItem(item)}
                             >
                               <RotateCcw size={13} />
@@ -143,7 +159,6 @@ export const FinancesPanel: React.FC<FinancesPanelProps> = ({ slot, pending, onU
                             type="number"
                             className="se-currency-input"
                             min={0}
-                            max={Math.max(maxAllowed, item.value)}
                             value={curVal}
                             onChange={(e) => setAmount(item, Number(e.target.value) || 0, useStacks)}
                           />
@@ -173,9 +188,10 @@ export const FinancesPanel: React.FC<FinancesPanelProps> = ({ slot, pending, onU
                           <button
                             type="button"
                             className="se-chip se-chip-accent"
-                            onClick={() => setAmount(item, maxAllowed, useStacks)}
+                            title={`Set to standard safe game cap ($${standardCap.toLocaleString()})`}
+                            onClick={() => setAmount(item, standardCap, useStacks)}
                           >
-                            Max (${maxAllowed.toLocaleString()})
+                            {aboveSoftCap ? 'Soft Cap' : 'Max'} (${standardCap.toLocaleString()})
                           </button>
                         </div>
                       </div>
@@ -188,7 +204,7 @@ export const FinancesPanel: React.FC<FinancesPanelProps> = ({ slot, pending, onU
                             onChange={(e) => setAmount(item, curVal, e.target.checked)}
                           />
                           <span>
-                            Enable BuckMe extended bank stacks (raises cap from ${item.max.toLocaleString()} to $
+                            Enable BuckMe extended bank stacks (raises soft cap from ${item.max.toLocaleString()} to $
                             {item.maxStacks.toLocaleString()})
                           </span>
                         </label>
@@ -198,7 +214,7 @@ export const FinancesPanel: React.FC<FinancesPanelProps> = ({ slot, pending, onU
                 })}
               </div>
             )}
-          </StudioCard>
+          </section>
         ))}
       </div>
     </div>

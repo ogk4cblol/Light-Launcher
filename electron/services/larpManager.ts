@@ -1,4 +1,5 @@
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { ChildProcess, spawn } from 'child_process';
 import {
@@ -74,6 +75,147 @@ export function validateLarpInstallation(larpDir: string): {
     missingFiles,
     manifest
   };
+}
+
+/**
+ * Automatically detects existing LarpCity installations across configured & common user locations,
+ * including installations created manually outside Save Editor / Light Launcher.
+ */
+export function detectLarpInstallations(configuredLarpDir?: string): string[] {
+  const found = new Set<string>();
+  const home = os.homedir();
+  const localAppData = process.env.LOCALAPPDATA || path.join(home, 'AppData', 'Local');
+
+  const candidates = [
+    configuredLarpDir,
+    path.join(home, 'Downloads', 'Larp'),
+    path.join(home, 'Downloads', 'LarpCity'),
+    path.join(home, 'Desktop', 'Larp'),
+    path.join(home, 'Games', 'Larp'),
+    path.join(localAppData, 'Larp'),
+    'C:\\Larp',
+    'C:\\Games\\Larp',
+    'D:\\Larp',
+    'D:\\Games\\Larp'
+  ].filter((c): c is string => Boolean(c && c.trim()));
+
+  for (const dir of candidates) {
+    try {
+      const resolved = path.resolve(dir);
+      const exe = path.join(resolved, 'bin', 'larp.exe');
+      if (fs.existsSync(exe) && fs.statSync(exe).isFile()) {
+        found.add(resolved);
+      }
+    } catch {
+      // ignore unreadable paths
+    }
+  }
+  return Array.from(found);
+}
+
+export interface LarpUninstallPreview {
+  installDir: string;
+  itemsToRemove: string[];
+  preservedItems: string[];
+}
+
+const LARP_PROTECTED_PREFIXES = [
+  'data',
+  'profiles',
+  'logs',
+  '_optimization_backups',
+  'options.ini',
+  'controls.ini',
+  'user.env',
+  'user.ps1',
+  'game-dir.txt',
+  'game_scarlett_master.exe'
+];
+
+function isProtectedLarpPath(relPath: string): boolean {
+  const norm = relPath.replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase();
+  if (!norm || norm.endsWith('.rpf')) return true;
+  return LARP_PROTECTED_PREFIXES.some((p) => norm === p || norm.startsWith(`${p}/`));
+}
+
+export function buildLarpUninstallPreview(larpDir: string): LarpUninstallPreview {
+  const resolved = path.resolve(larpDir);
+  const itemsToRemove: string[] = [];
+  const manifestPath = path.join(resolved, '.light-launcher-manifest.json');
+
+  if (fs.existsSync(manifestPath)) {
+    try {
+      const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as InstallManifest;
+      for (const rel of manifest.installedFiles || []) {
+        if (isProtectedLarpPath(rel)) continue;
+        if (fs.existsSync(path.join(resolved, rel))) {
+          itemsToRemove.push(rel);
+        }
+      }
+      itemsToRemove.push('.light-launcher-manifest.json');
+    } catch {
+      // fall through to standard runtime files
+    }
+  }
+
+  if (itemsToRemove.length === 0) {
+    const standardRuntimeItems = [
+      'bin',
+      'BUILD.txt',
+      'series-s.cmd',
+      'series-x.cmd',
+      'configure.cmd',
+      'update-from-old-folder.cmd',
+      'FRAME-GENERATION.md',
+      'README.txt',
+      'LICENSE.txt',
+      '.light-launcher-manifest.json'
+    ];
+    for (const item of standardRuntimeItems) {
+      if (fs.existsSync(path.join(resolved, item))) {
+        itemsToRemove.push(item);
+      }
+    }
+  }
+
+  return {
+    installDir: resolved,
+    itemsToRemove: Array.from(new Set(itemsToRemove)),
+    preservedItems: [
+      'Game saves & title data (data\\7952987A\\saves)',
+      'User configuration files (options.ini, controls.ini, user.env, profiles\\)',
+      'Save backups created by Save Editor',
+      'GTA VI game files & .rpf archives',
+      'Darner runtime & unrelated mods'
+    ]
+  };
+}
+
+export function safeUninstallLarp(
+  larpDir: string,
+  onLog?: (msg: string, level?: 'info' | 'warn' | 'error') => void
+): { removedItems: string[]; preservedItems: string[] } {
+  const resolved = path.resolve(larpDir);
+  const preview = buildLarpUninstallPreview(resolved);
+  const removedItems: string[] = [];
+
+  for (const rel of preview.itemsToRemove) {
+    if (isProtectedLarpPath(rel)) continue;
+    const abs = path.resolve(resolved, rel);
+    if (!abs.toLowerCase().startsWith(resolved.toLowerCase() + path.sep)) continue;
+    if (!fs.existsSync(abs)) continue;
+    try {
+      fs.rmSync(abs, { recursive: true, force: true });
+      removedItems.push(rel);
+    } catch (err) {
+      onLog?.(`Could not remove ${rel}: ${err instanceof Error ? err.message : String(err)}`, 'warn');
+    }
+  }
+
+  onLog?.(
+    `Safely uninstalled LarpCity runtime (${removedItems.length} runtime item(s) removed). Saves, configs, game files, and Darner were preserved.`
+  );
+  return { removedItems, preservedItems: preview.preservedItems };
 }
 
 export class LarpManager {

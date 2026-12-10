@@ -1,5 +1,31 @@
 # Changelog
 
+## [1.3.0] - 2026-12-09
+
+### Added
+- **Full Darner Runtime Support (`git.gtahub.st/TrustNo1/Darner`)**: Dynamic live Gitea release detection (no hardcoded URLs or versions), automatic detection of existing installations (including external installs), one-click install, update, repair, verification, optional verified dependency installers (`get-fsr` for AMD FSR 3 & `get-d3d12` for D3D12 Agility SDK), and manifest-tracked safe uninstallation.
+- **Dedicated Runtime Management Section**: Side-by-side management cards for both Darner and LarpCity inside Save Editor with icons, installed vs. latest compatible versions, auto-detection badges, conflict detection, real-time download progress/speed/ETA, release notes modal, and safe uninstall confirmation previews.
+- **Full Undo / Redo & Pending Changes Review**: Multi-step Undo/Redo history (`Ctrl+Z` / `Ctrl+Y`), per-field diff modal (`Original -> Modified`) with individual revert controls, and a non-overlapping sticky bottom action bar.
+- **Immersive Compact Save Editor Dashboard**: Compact mission/completion/metadata header, Lucia Caminos & Jason Duval character panels with animated numerical counters, live vitals/garage/map telemetry strip, and compact hover-preview Quick Presets.
+
+### Changed
+- **Eliminated Double-Sidebar Clutter**: Outer launcher sidebar hides cleanly while Save Editor is open, leaving a single collapsible category rail with persisted selection and tooltips.
+- **Restored Compact Default Window Size (`1280×800`)** and restored the original Light Launcher gradient `L` + gold star icon across app window, installer, and sidebar.
+- **Redesigned Floating Notification Popups**: Bottom-right charcoal glass cards with status icon badges, upper-right close buttons, smooth slide/fade transitions, animated dismissal progress bars, and pause-on-hover behavior.
+- **Unified Production Installer Name**: Output consolidated to `Save-Editor-Setup.exe` with Ed25519 signature verification and seamless in-place upgrade support.
+
+### Fixed
+- **Fixed `"Loaded PC save slot undefined successfully."` bug**: Returned structured slot metadata from `loadPcSaveIntoEditor`, added strict notification sanitization so `undefined`, `null`, `NaN`, or raw JS objects can never appear in user-facing notifications, and added graceful fallback (`"PC save loaded successfully."`).
+- **Fixed contradictory wallet cap display** (`$250,000,000` vs `$20,000` soft cap) in Dashboard and Finances so edited balances above the game's normal in-game soft cap are explained accurately instead of silently capping or contradicting displayed totals.
+- **Eliminated orange focus outlines** across all controls in favor of subtle purple `:focus-visible` rings and sleek thin custom scrollbars.
+- **Fixed Save Import/Export cancel handling** when dismissing native file dialogs.
+
+## [1.2.0] - 2026-12-09
+
+### Changed
+- Removed legacy Save Garage frontend code/assets while preserving only the headless Python binary save parsing engine and GPL-3.0 legal notices.
+- Launched native React + TypeScript Save Editor workspace with custom controls, Finances, World & Stats, Arsenal, Garage, Wardrobe, 100% Checklist, Trophies, and Raw Inspector panels.
+
 ## [1.0.0] - 2026-12-09
 
 ### Added

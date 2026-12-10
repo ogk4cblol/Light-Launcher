@@ -23,7 +23,11 @@ const releaseNotes =
   process.env.RELEASE_NOTES ||
   (notesFile && fs.existsSync(notesFile) ? fs.readFileSync(notesFile, 'utf8') : `Light Launcher v${version} with Save Editor`);
 
-const installerName = `Light Launcher Setup ${version}.exe`;
+const preferredInstaller = 'Save-Editor-Setup.exe';
+const legacyInstaller = `Light Launcher Setup ${version}.exe`;
+const installerName = fs.existsSync(path.join(releaseDir, preferredInstaller))
+  ? preferredInstaller
+  : legacyInstaller;
 const portableName = `Light-Launcher-${version}-Windows-x64-Portable.exe`;
 const installerPath = path.join(releaseDir, installerName);
 const portablePath = path.join(releaseDir, portableName);

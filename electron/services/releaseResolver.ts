@@ -449,3 +449,48 @@ export async function fetchGitHubReleases(
     };
   }
 }
+
+export interface GitHubTagInfo {
+  name: string;
+  sha: string;
+  htmlUrl: string;
+}
+
+/**
+ * Fetches recent repository tags as supplementary version metadata when upstream publishes tags
+ * ahead of or separately from GitHub Release binary assets.
+ */
+export async function fetchGitHubTags(
+  repoSlug: string,
+  limit = 15
+): Promise<{ tags: GitHubTagInfo[]; error: string | null }> {
+  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repoSlug)) {
+    return { tags: [], error: `Invalid GitHub repository slug: ${repoSlug}` };
+  }
+  try {
+    const res = await fetch(`${GITHUB_API_BASE}/repos/${repoSlug}/tags?per_page=${limit}`, {
+      headers: {
+        'User-Agent': USER_AGENT,
+        Accept: 'application/vnd.github+json'
+      }
+    });
+    if (!res.ok) {
+      return { tags: [], error: `GitHub tags API returned HTTP ${res.status}.` };
+    }
+    const raw = (await res.json()) as Array<{ name: string; commit?: { sha?: string } }>;
+    if (!Array.isArray(raw)) return { tags: [], error: null };
+    return {
+      tags: raw.map((t) => ({
+        name: t.name,
+        sha: t.commit?.sha?.slice(0, 7) || '',
+        htmlUrl: `https://github.com/${repoSlug}/releases/tag/${encodeURIComponent(t.name)}`
+      })),
+      error: null
+    };
+  } catch (err) {
+    return {
+      tags: [],
+      error: `Unable to fetch GitHub tags: ${err instanceof Error ? err.message : String(err)}`
+    };
+  }
+}
