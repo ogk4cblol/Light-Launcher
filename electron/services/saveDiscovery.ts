@@ -360,6 +360,7 @@ function findTitleSavesRoot(dataDir: string): { titleId: string; saveRoot: strin
  */
 export function discoverAllSaveSources(opts: {
   larpDir?: string;
+  larpAmdDir?: string;
   darnerDir?: string;
   gameDir?: string;
   versionsRootDir?: string;
@@ -405,9 +406,12 @@ export function discoverAllSaveSources(opts: {
     });
   };
 
-  // 1. LarpCity installations (configured, detected, versionsRootDir, and %LOCALAPPDATA%\larp)
+  // 1. LarpCity & LarpCity AMD installations (configured, detected, versionsRootDir, and %LOCALAPPDATA%\larp)
   const larpCandidates: Array<{ dir: string; tag?: string }> = [];
   if (opts.larpDir) larpCandidates.push({ dir: opts.larpDir });
+  if (opts.larpAmdDir) larpCandidates.push({ dir: opts.larpAmdDir, tag: 'LarpCity AMD' });
+  const defaultLarpAmd = path.join(os.homedir(), 'Downloads', 'larp-amd');
+  if (fs.existsSync(defaultLarpAmd)) larpCandidates.push({ dir: defaultLarpAmd, tag: 'LarpCity AMD' });
   for (const det of detectLarpInstallations(opts.larpDir)) {
     larpCandidates.push({ dir: det });
   }

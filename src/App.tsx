@@ -282,7 +282,11 @@ export default function App() {
         const res = await window.lightLauncher.listSaves();
         await window.lightLauncher.openPath(res.saveRoot);
       } else if (kind === 'log') {
-        const playLog = `${state.settings.larpDir}\\logs\\play.log`;
+        const rtDir =
+          activeRt === 'larp-amd'
+            ? runtimeInspection?.larpAmd?.installDir || state.settings.larpAmdDir || state.settings.larpDir
+            : state.settings.larpDir;
+        const playLog = `${rtDir}\\logs\\play.log`;
         try {
           await window.lightLauncher.openPath(playLog);
         } catch {
@@ -290,7 +294,11 @@ export default function App() {
           await window.lightLauncher.openPath(r.logFilePath);
         }
       } else if (kind === 'config') {
-        await window.lightLauncher.openPath(`${state.settings.larpDir}\\options.ini`);
+        const rtDir =
+          activeRt === 'larp-amd'
+            ? runtimeInspection?.larpAmd?.installDir || state.settings.larpAmdDir || state.settings.larpDir
+            : state.settings.larpDir;
+        await window.lightLauncher.openPath(`${rtDir}\\options.ini`);
       }
     } catch (e) {
       pushToast(e instanceof Error ? e.message : String(e), 'error');

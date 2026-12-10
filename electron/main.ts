@@ -568,6 +568,7 @@ function registerIpcHandlers(): void {
     const s = configManager.getSettings();
     const sources = discoverAllSaveSources({
       larpDir: s.larpDir,
+      larpAmdDir: s.larpAmdDir,
       darnerDir: s.darnerDir,
       gameDir: s.gameDir,
       versionsRootDir: s.versionsRootDir,

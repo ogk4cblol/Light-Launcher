@@ -272,10 +272,10 @@ export const saveEditorClient = {
   ps5FirewallAllow(): Promise<{ ok?: boolean; error?: string }> {
     return api('POST', '/api/firewall/allow', {});
   },
-  ps5WorkerTest(cfg: { host: string; keyPort?: number; cryptPort?: number }): Promise<Record<string, unknown>> {
+  ps5WorkerTest(cfg: { host: string; keyPort?: number; jobPort?: number }): Promise<Record<string, unknown>> {
     return api('POST', '/api/worker/test', cfg);
   },
-  ps5WorkerSave(cfg: { on: boolean; host?: string; keyPort?: number; cryptPort?: number; use?: string }): Promise<Record<string, unknown>> {
+  ps5WorkerSave(cfg: { on: boolean; host?: string; keyPort?: number; jobPort?: number; use?: string }): Promise<Record<string, unknown>> {
     return api('POST', '/api/worker/settings', cfg);
   }
 };

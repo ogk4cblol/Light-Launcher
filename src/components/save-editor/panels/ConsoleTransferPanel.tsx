@@ -48,6 +48,46 @@ function formatStage(stage?: string | null): string {
     .replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
+function formatLogLine(entry: string | { t?: number; m?: string } | unknown): string {
+  if (typeof entry === 'string') return entry;
+  if (entry && typeof entry === 'object') {
+    const obj = entry as { t?: number; m?: string };
+    if (typeof obj.m === 'string') return obj.m;
+    try {
+      return JSON.stringify(obj);
+    } catch {
+      return String(obj);
+    }
+  }
+  return String(entry ?? '');
+}
+
+function formatConsoleError(code?: string | null, detail?: string | null): string {
+  const c = (code || '').trim();
+  const map: Record<string, string> = {
+    xbox_signed_out:
+      'No Xbox account is signed in to the Windows Xbox app. Click "Open Windows Xbox App", sign in with your Microsoft account, then click "Sign In with Xbox" again.',
+    xbox_app_missing:
+      'The Windows Xbox app (Microsoft Store) was not found or is out of date. Install/update the Xbox app from the Microsoft Store, sign in, and retry.',
+    xbox_gaming_services:
+      'Windows Gaming Services is missing or out of date. Open the Microsoft Store → Library → update Gaming Services and the Xbox app, then retry.',
+    xbox_signin_expired:
+      'Your Windows Xbox app sign-in session expired. Open the Windows Xbox app, sign out and back in, then retry.',
+    xbox_broker_timeout:
+      'Timed out waiting for the Windows Xbox app sign-in broker. Open the Windows Xbox app to make sure it is signed in and responsive, then retry.',
+    xbox_broker_failed:
+      'Could not connect to the Windows Xbox app sign-in broker. Open the Windows Xbox app and verify you are signed in, then retry.',
+    xbox_cloud_locked:
+      'Your GTA VI Xbox cloud save is currently locked because the game is still running on your Xbox or PC. Close GTA VI first and retry.',
+    xbox_service_busy: 'Xbox Live servers are temporarily busy. Wait a moment and try again.',
+    xbox_windows_arm: 'Xbox Cloud sign-in is not yet supported on Windows ARM64 devices.'
+  };
+  if (c && map[c]) return map[c];
+  if (detail && detail.trim()) return detail.trim();
+  if (c) return c;
+  return 'Transfer failed.';
+}
+
 export const ConsoleTransferPanel: React.FC<ConsoleTransferPanelProps> = ({
   engineState,
   activeTab,
@@ -68,8 +108,10 @@ export const ConsoleTransferPanel: React.FC<ConsoleTransferPanelProps> = ({
   const [ps5TargetUser, setPs5TargetUser] = useState('');
   const [showWorkerConfig, setShowWorkerConfig] = useState(false);
   const [workerHost, setWorkerHost] = useState(engineState?.ownPs5?.host || '');
-  const [workerKeyPort, setWorkerKeyPort] = useState(String(engineState?.ownPs5?.keyPort || 9090));
-  const [workerCryptPort, setWorkerCryptPort] = useState(String(engineState?.ownPs5?.cryptPort || 9091));
+  const [workerKeyPort, setWorkerKeyPort] = useState(String(engineState?.ownPs5?.keyPort || 9022));
+  const [workerJobPort, setWorkerJobPort] = useState(
+    String(engineState?.ownPs5?.jobPort || engineState?.ownPs5?.cryptPort || 9023)
+  );
   const [confirmAction, setConfirmAction] = useState<null | 'xbox-upload' | 'xbox-restore' | 'ps5-upload'>(null);
 
   const job = engineState?.job;
@@ -77,6 +119,7 @@ export const ConsoleTransferPanel: React.FC<ConsoleTransferPanelProps> = ({
   const xbox = engineState?.xboxCloud;
   const garlic = engineState?.garlic;
   const ps5Console = engineState?.console;
+  const ps5Paired = Boolean(engineState?.paired || ps5Console?.paired);
   const garlicWaiting = garlic?.signin?.status === 'waiting';
 
   // Keep selected Xbox title ID synced to GTA VI or first detected title
@@ -102,7 +145,8 @@ export const ConsoleTransferPanel: React.FC<ConsoleTransferPanelProps> = ({
       await fn();
       await onRefreshState();
     } catch (e) {
-      onNotify(e instanceof Error ? e.message : String(e), 'error', 'Console Sync Error');
+      const raw = e instanceof Error ? e.message : String(e);
+      onNotify(formatConsoleError(raw, raw), 'error', 'Console Sync Error');
     } finally {
       setBusy(null);
     }
@@ -112,7 +156,13 @@ export const ConsoleTransferPanel: React.FC<ConsoleTransferPanelProps> = ({
   const handleXboxSignIn = () =>
     run('xbox-signin', async () => {
       await saveEditorClient.xboxSignIn();
-      onNotify('Xbox sign-in started. Complete the Windows Microsoft sign-in window if prompted.', 'info', 'Xbox Live');
+      const st = await saveEditorClient.waitForJob(65_000);
+      const gt = st.xboxCloud?.identity?.gamertag;
+      if (gt) {
+        onNotify(`Signed in to Xbox Live as @${gt}. Click Step 2 to connect GTA VI Cloud Storage.`, 'success', 'Xbox Signed In');
+      } else if (st.xboxCloud?.identity) {
+        onNotify('Signed in to Xbox Live. Click Step 2 to connect GTA VI Cloud Storage.', 'success', 'Xbox Signed In');
+      }
     });
 
   const handleXboxConfirm = () =>
@@ -286,9 +336,13 @@ export const ConsoleTransferPanel: React.FC<ConsoleTransferPanelProps> = ({
               )}
               <div>
                 <div style={{ fontSize: 13, fontWeight: 700 }}>
-                  {jobRunning ? formatStage(job?.stage || job?.kind) : `Transfer Error: ${job?.error || 'Failed'}`}
+                  {jobRunning
+                    ? formatStage(job?.stage || job?.kind)
+                    : `Transfer Error: ${formatConsoleError(job?.error, job?.detail)}`}
                 </div>
-                {job?.detail && <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>{job.detail}</div>}
+                {job?.detail && jobRunning && (
+                  <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>{job.detail}</div>
+                )}
               </div>
             </div>
             {jobRunning && (
@@ -304,7 +358,7 @@ export const ConsoleTransferPanel: React.FC<ConsoleTransferPanelProps> = ({
           {job?.log && job.log.length > 0 && (
             <div className="se-console-job-log">
               {job.log.slice(-5).map((line, i) => (
-                <div key={i}>{line}</div>
+                <div key={i}>{formatLogLine(line)}</div>
               ))}
             </div>
           )}
@@ -652,11 +706,11 @@ export const ConsoleTransferPanel: React.FC<ConsoleTransferPanelProps> = ({
                     />
                   </label>
                   <label className="se-field-col">
-                    <span>Crypt Port</span>
+                    <span>Job Port</span>
                     <input
                       className="se-input"
-                      value={workerCryptPort}
-                      onChange={(e) => setWorkerCryptPort(e.target.value)}
+                      value={workerJobPort}
+                      onChange={(e) => setWorkerJobPort(e.target.value)}
                     />
                   </label>
                 </div>
@@ -668,8 +722,8 @@ export const ConsoleTransferPanel: React.FC<ConsoleTransferPanelProps> = ({
                       run('worker-test', async () => {
                         const r = await saveEditorClient.ps5WorkerTest({
                           host: workerHost.trim(),
-                          keyPort: Number(workerKeyPort) || 9090,
-                          cryptPort: Number(workerCryptPort) || 9091
+                          keyPort: Number(workerKeyPort) || 9022,
+                          jobPort: Number(workerJobPort) || 9023
                         });
                         onNotify(`Worker test result: ${JSON.stringify(r)}`, 'info', 'Worker Test');
                       })
@@ -685,8 +739,8 @@ export const ConsoleTransferPanel: React.FC<ConsoleTransferPanelProps> = ({
                         await saveEditorClient.ps5WorkerSave({
                           on: true,
                           host: workerHost.trim(),
-                          keyPort: Number(workerKeyPort) || 9090,
-                          cryptPort: Number(workerCryptPort) || 9091
+                          keyPort: Number(workerKeyPort) || 9022,
+                          jobPort: Number(workerJobPort) || 9023
                         });
                         onNotify('Saved jailbroken PS5 local worker settings.', 'success', 'Worker Enabled');
                       })
@@ -821,8 +875,8 @@ export const ConsoleTransferPanel: React.FC<ConsoleTransferPanelProps> = ({
                   <p>On your PS5, open Settings → System → System Software → Data Transfer, then pair and pull your saves.</p>
                 </div>
               </div>
-              <PillBadge tone={ps5Console?.paired ? 'green' : 'neutral'}>
-                {ps5Console?.paired ? 'Paired' : 'Not Paired'}
+              <PillBadge tone={ps5Paired ? 'green' : 'neutral'}>
+                {ps5Paired ? 'Paired' : 'Not Paired'}
               </PillBadge>
             </div>
 
@@ -833,7 +887,7 @@ export const ConsoleTransferPanel: React.FC<ConsoleTransferPanelProps> = ({
                 disabled={!ps5Console || (!garlic?.signedIn && !engineState?.ownPs5?.on) || jobRunning || !!busy}
                 onClick={handlePs5Pair}
               >
-                <Link2 size={13} /> {ps5Console?.paired ? 'Re-Pair PS5' : 'Pair with PS5'}
+                <Link2 size={13} /> {ps5Paired ? 'Re-Pair PS5' : 'Pair with PS5'}
               </button>
               <button
                 type="button"
@@ -852,7 +906,7 @@ export const ConsoleTransferPanel: React.FC<ConsoleTransferPanelProps> = ({
               >
                 <RefreshCw size={13} /> Retry Decrypt
               </button>
-              {ps5Console?.paired && (
+              {ps5Paired && (
                 <button
                   type="button"
                   className="se-btn se-btn-ghost se-btn-sm"

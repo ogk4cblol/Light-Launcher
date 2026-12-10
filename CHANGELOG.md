@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.5.3] - 2026-12-09
+
+### Fixed
+- **Xbox Live Cloud Sign-In Blackscreen Crash & CMD Popup**:
+  - Fixed a React crash in `ConsoleTransferPanel` where background job log entries (`{ t, m }` objects returned by the Save Garage engine) were rendered directly as React children, causing the entire app to blackscreen immediately upon clicking **Sign In with Xbox** (or starting any PS5 transfer job).
+  - Updated `launch_xbox_app_broker.ps1` to launch the Windows Xbox app sign-in broker via `conhost.exe --headless` (with automatic fallback), eliminating the brief CMD/PowerShell console popup.
+  - Added `waitForJob()` completion handling and clear human-readable diagnostics for every Xbox error code (`xbox_signed_out`, `xbox_app_missing`, `xbox_gaming_services`, `xbox_signin_expired`, `xbox_broker_timeout`, `xbox_cloud_locked`, etc.).
+- **PlayStation 5 Sync Fixes**:
+  - Fixed PS5 **Paired** badge, **Re-Pair**, and **Forget Pairing** state to read the engine's top-level `state.paired` flag accurately.
+  - Fixed the optional **Own Jailbroken PS5 Worker** configuration to send `jobPort` (default `9022` / `9023`) matching the Save Garage backend API.
+- **PC Save Discovery & Runtime Shortcuts**:
+  - Added automatic PC save discovery for **LarpCity AMD** (`iceboerg00/larp-amd`) installations in Save Editor alongside LarpCity and Darner.
+  - Fixed `logs\play.log` and `options.ini` shortcuts to resolve `LarpCity AMD`'s install directory when `larp-amd` is active.
+- **Global React `ErrorBoundary`**:
+  - Wrapped the application root in a dark-themed `ErrorBoundary` with **Try Again** and **Reload Launcher** recovery controls so an unexpected UI error can never blackscreen the launcher.
+
 ## [1.5.2] - 2026-12-09
 
 ### Added

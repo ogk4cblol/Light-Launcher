@@ -7,5 +7,15 @@ param([Parameter(Mandatory=$true)][ValidatePattern('^[^"\r\n]+$')][string]$Metad
 $ErrorActionPreference = 'Stop'
 $brokerScript = Join-Path $PSScriptRoot 'native_storage_broker.ps1'
 $brokerArguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $brokerScript + '" -Metadata "' + $Metadata + '" -PipeName "' + $PipeName + '" -ReadyFile "' + $Output + '"'
-$powershell = Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'
+$powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+$conhost = Join-Path $env:SystemRoot 'System32\conhost.exe'
+if (Test-Path $conhost) {
+  try {
+    $headlessArgs = '--headless "' + $powershell + '" ' + $brokerArguments
+    Invoke-CommandInDesktopPackage -PackageFamilyName 'Microsoft.GamingApp_8wekyb3d8bbwe' -AppId 'Microsoft.Xbox.App' -Command $conhost -Args $headlessArgs -PreventBreakaway -ErrorAction Stop
+    exit 0
+  } catch {
+    # Fall back to direct powershell.exe if conhost --headless is unavailable in package context
+  }
+}
 Invoke-CommandInDesktopPackage -PackageFamilyName 'Microsoft.GamingApp_8wekyb3d8bbwe' -AppId 'Microsoft.Xbox.App' -Command $powershell -Args $brokerArguments -PreventBreakaway -ErrorAction Stop

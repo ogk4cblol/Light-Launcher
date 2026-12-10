@@ -104,8 +104,10 @@ export interface OwnPs5WorkerState {
   on?: boolean;
   host?: string;
   keyPort?: number;
+  jobPort?: number;
   cryptPort?: number;
   use?: string;
+  alone?: boolean;
 }
 
 export interface EngineState {
@@ -113,6 +115,8 @@ export interface EngineState {
   source?: string;
   name?: string;
   slots: EngineSlotSummary[];
+  paired?: boolean;
+  pairingStatus?: string;
   job?: {
     id?: string | number;
     kind?: string | null;
@@ -122,7 +126,7 @@ export interface EngineState {
     stageElapsed?: number | null;
     error?: string | null;
     detail?: string;
-    log?: string[];
+    log?: Array<string | { t?: number; m?: string }>;
   } | null;
   platform?: Record<string, unknown>;
   version?: string;
