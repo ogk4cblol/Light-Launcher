@@ -67,8 +67,8 @@ export const CompletionPanel: React.FC<CompletionPanelProps> = ({
       key: 'compendium',
       title: 'Compendium (Animals & Weapons)',
       stat: `${(completion.compendium?.types || []).reduce((s, t) => s + t.discovered, 0)} entries discovered`,
-      desc: 'Populate verified compendium entries for animals, weapons, and vehicles.',
-      payload: { groups: ['animals', 'weapons', 'vehicles'], flag: 1, unverified_ok: false }
+      desc: 'Populate compendium entries for animals, weapons, and vehicles.',
+      payload: { groups: ['animals', 'weapons', 'vehicles'], flag: 1, unverified_ok: true }
     },
     {
       key: 'discovery',
@@ -102,8 +102,8 @@ export const CompletionPanel: React.FC<CompletionPanelProps> = ({
       key: 'collectibles',
       title: 'Collectibles (Magazines, Cards, Watches)',
       stat: `${(completion.collectibles?.categories || []).reduce((s, c) => s + c.found, 0)} / ${(completion.collectibles?.categories || []).reduce((s, c) => s + c.entries, 0)}`,
-      desc: 'Complete all collectible sets and update progress counters.',
-      payload: { categories: 'all', card_items: 'give' }
+      desc: 'Complete all collectible sets and put cards in Lucia\'s inventory.',
+      payload: { categories: 'all', card_items: 'give', watch_items: 'skip', card_character: 'lucia' }
     },
     {
       key: 'activities',

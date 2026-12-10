@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.6.1] - 2026-12-10
+
+### Fixed
+- **Fixed `Commit Failed: selection_changed` on Save Edits & 100% Checklist**:
+  - Updated `saveEditorClient.commitPatch()`, `restoreOriginal()`, and `closeLocalEdit()` to send the live `selectionId` and `slot` fields required by Save Garage v1.56+, and properly await background patch/restore jobs via `waitForJob()` before refreshing or applying changes.
+- **Fixed `Cannot read properties of null (reading 'toLowerCase')` UI Crash in Wardrobe / Tattoos / Outfits**:
+  - Guarded all `.toLowerCase()` filter/search operations across `CustomSelect`, `WardrobePanel`, `GaragePanel`, `ArsenalPanel`, `TrophiesPanel`, and `RawInspectorPanel` against `null` names returned by the Save Garage engine (85 tattoos and 186 outfits have `name: null`).
+- **Fixed 100% Completion `compendium` & `collectibles` Payloads**:
+  - Updated `compendium` (`unverified_ok: true` for vehicles) and `collectibles` (`watch_items: 'skip', card_character: 'lucia'`) so staging and committing all 12 Completion Boost Modules succeeds cleanly in one pass.
+- **Full Saved Outfits, Barber Studio, & Tattoo Removal Support**:
+  - Added a dedicated **Saved Outfits** tab inside **Wardrobe & Style** (248 Lucia outfits & 193 Jason outfits with verified filter and safe fallback names).
+  - Fixed **Barber Studio** to read `items.barber.offer[charKey]` so all hairstyles, hair colors, beards, brows, and lashes populate and apply cleanly.
+  - Fixed **Tattoo Parlor** ownership tracking (`items.tattoos.characters[charKey].have`) and added one-click **Remove Tattoo** support.
+- **Clearer `0xC0000005` (`3221225477`) Crash Analysis**:
+  - Added explicit detection in the Crash Analyzer for `game_scarlett_master` Access Violation / `BacktraceBreakpad` crashes so testers clearly see when a crash originated inside the game/runtime rather than Light Launcher.
+
 ## [1.6.0] - 2026-12-10
 
 ### Major Overhaul — Save Editor v2

@@ -328,6 +328,75 @@ function buildPendingDiffList(pending: PendingPatch): PendingDiffEntry[] {
     });
   }
 
+  for (const who of ['lucia', 'jason'] as const) {
+    for (const id of pending.outfits?.[who]?.add || []) {
+      list.push({
+        id: `outfit-add:${who}:${id}`,
+        category: 'Wardrobe',
+        label: `Add Saved Outfit (${who === 'lucia' ? 'Lucia' : 'Jason'} · ${id})`,
+        from: 'Not saved',
+        to: 'Added to outfit slot',
+        revert: (prev) => ({
+          ...prev,
+          outfits: {
+            ...prev.outfits,
+            [who]: { ...prev.outfits[who], add: prev.outfits[who].add.filter((x) => x !== id) }
+          }
+        })
+      });
+    }
+  }
+
+  for (const [who, slots] of Object.entries(pending.barber || {})) {
+    for (const [slotKey, val] of Object.entries(slots)) {
+      list.push({
+        id: `barber:${who}:${slotKey}`,
+        category: 'Barber',
+        label: `${who === 'lucia' ? 'Lucia' : 'Jason'} · ${slotKey}`,
+        from: 'Current look',
+        to: String(val),
+        revert: (prev) => {
+          const nextChar = { ...(prev.barber[who] || {}) };
+          delete nextChar[slotKey];
+          return { ...prev, barber: { ...prev.barber, [who]: nextChar } };
+        }
+      });
+    }
+  }
+
+  for (const [idx, it] of (pending.itemsAdd || []).entries()) {
+    list.push({
+      id: `item-add:${idx}`,
+      category: 'Wardrobe',
+      label: `Add Item (${it.owner === 'lucia' ? 'Lucia' : 'Jason'} · 0x${it.item})`,
+      from: 'Not owned',
+      to: 'Owned',
+      revert: (prev) => ({ ...prev, itemsAdd: prev.itemsAdd.filter((_, i) => i !== idx) })
+    });
+  }
+
+  for (const [idx, tat] of (pending.tattoosAdd || []).entries()) {
+    list.push({
+      id: `tat-add:${idx}`,
+      category: 'Tattoos',
+      label: `Add Tattoo (${tat.owner === 'lucia' ? 'Lucia' : 'Jason'} · 0x${tat.item})`,
+      from: 'Not applied',
+      to: 'Applied',
+      revert: (prev) => ({ ...prev, tattoosAdd: prev.tattoosAdd.filter((_, i) => i !== idx) })
+    });
+  }
+
+  for (const [idx, tat] of (pending.tattoosRemove || []).entries()) {
+    list.push({
+      id: `tat-rem:${idx}`,
+      category: 'Tattoos',
+      label: `Remove Tattoo (${tat.owner === 'lucia' ? 'Lucia' : 'Jason'} · 0x${tat.item})`,
+      from: 'Applied',
+      to: 'Removed',
+      revert: (prev) => ({ ...prev, tattoosRemove: prev.tattoosRemove.filter((_, i) => i !== idx) })
+    });
+  }
+
   for (const [idx, r] of (pending.raw || []).entries()) {
     list.push({
       id: `raw:${idx}`,
@@ -888,7 +957,7 @@ export const SaveEditorWorkspace: React.FC<SaveEditorWorkspaceProps> = ({ onNoti
     setBusyMessage(`Committing ${pendingCount} staged edit(s) and recalculating checksums...`);
     try {
       const payload = buildPatchPayload(activeSlotFile, pending);
-      const res = await saveEditorClient.commitPatch(activeSlotFile, payload);
+      const res = await saveEditorClient.commitPatch(activeSlotFile, payload, state?.selectionId);
       resetPending();
       await refreshEngineState(activeSlotFile);
       const changedCount = res.changes?.length || pendingCount;
@@ -981,7 +1050,7 @@ export const SaveEditorWorkspace: React.FC<SaveEditorWorkspaceProps> = ({ onNoti
         setConfirmState((c) => ({ ...c, open: false }));
         setBusyMessage('Restoring unmodified save bytes...');
         try {
-          await saveEditorClient.restoreOriginal(activeSlotFile);
+          await saveEditorClient.restoreOriginal(activeSlotFile, state?.selectionId);
           resetPending();
           await refreshEngineState(activeSlotFile);
           onNotify('Restored slot to original unmodified state.', 'info', 'Slot Restored');

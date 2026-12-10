@@ -32,9 +32,9 @@ export const ArsenalPanel: React.FC<ArsenalPanelProps> = ({ detail, pending, onU
     if (!q) return list;
     return list.filter(
       (g) =>
-        g.label.toLowerCase().includes(q) ||
-        g.name.toLowerCase().includes(q) ||
-        (g.kind && g.kind.toLowerCase().includes(q))
+        String(g.label ?? '').toLowerCase().includes(q) ||
+        String(g.name ?? '').toLowerCase().includes(q) ||
+        (g.kind && String(g.kind).toLowerCase().includes(q))
     );
   }, [gunChar?.offered, query]);
 

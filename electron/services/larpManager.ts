@@ -663,6 +663,22 @@ export function buildCrashReport(params: {
     possibleCauses.push('A DXGI proxy mod (Menyoo / OptiScaler / ReShade) was active during the crash.');
     suggestions.push('Try launching without managed mods via the three-dot menu to isolate mod conflicts.');
   }
+  if (
+    params.exitCode === 3221225477 ||
+    params.exitCode === -1073741819 ||
+    lower.includes('0xc0000005') ||
+    lower.includes('backtracebreakpad')
+  ) {
+    confirmedErrors.push(
+      `Game engine Access Violation (0xC0000005 / exit code ${params.exitCode ?? 3221225477}) inside game_scarlett_master — this crash occurred inside GTA VI / LarpCity itself, not Light Launcher.`
+    );
+    possibleCauses.push(
+      'Internal GTA VI / LarpCity runtime stability bug, corrupted shader cache, GPU driver timeout/overclock, or an incompatible mod/menu.'
+    );
+    suggestions.push(
+      'If you have a 12 GB+ GPU (e.g., RTX 4070 SUPER), try the Series X preset instead of Series S, test once without mods, and verify your game files if it crashes in the same spot.'
+    );
+  }
   if (confirmedErrors.length === 0) {
     confirmedErrors.push(`Process exited unexpectedly with exit code ${params.exitCode ?? 'unknown'}.`);
     possibleCauses.push('Incomplete shader cache compilation, GPU driver timeout, or incompatible runtime/mod combination.');

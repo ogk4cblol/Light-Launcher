@@ -417,6 +417,18 @@ export interface TrophiesData {
   };
 }
 
+export interface SavedOutfitEntry {
+  id: string;
+  name?: string | null;
+  num?: number | null;
+  variant?: string | null;
+  src?: string;
+  state?: 'add' | 'has' | 'slot_in_use' | string;
+  at?: string | null;
+  tested?: boolean;
+  notes?: string[];
+}
+
 export interface ItemsData {
   characters?: Array<{
     key: 'lucia' | 'jason';
@@ -431,22 +443,32 @@ export interface ItemsData {
       free: number;
       empty: number;
       inUse: number;
+      slots?: Array<{ key: string; name?: string | null; empty?: boolean }>;
+      outfits?: SavedOutfitEntry[];
     }>;
-  };
+  } | null;
   barber?: {
     characters?: Array<{
       key: 'lucia' | 'jason';
       name: string;
-      current?: Record<string, { id?: string; name?: string } | null>;
-      options?: Record<string, Array<{ id: string; name: string }>>;
+      current?: Record<string, { id?: string; name?: string | null } | null>;
+      options?: Record<string, Array<{ id: string; name?: string | null }>>;
     }>;
-  };
+    offer?: Record<string, Record<string, Array<{ id: string; name?: string | null; source?: string }>>>;
+  } | null;
   tattoos?: {
-    offer?: Array<{ id: string; who: 'lucia' | 'jason'; name: string; owned?: boolean; style?: string | null }>;
-  };
+    offer?: Array<{ id: string; who: 'lucia' | 'jason'; name?: string | null; owned?: boolean; style?: string | null }>;
+    characters?: Record<
+      string,
+      {
+        have?: Record<string, { owned?: boolean; worn?: boolean; flag?: number }>;
+        otherHave?: Record<string, { owned?: boolean; worn?: boolean; name?: string | null }>;
+      }
+    >;
+  } | null;
   invRepair?: {
     characters?: Array<{ key: 'lucia' | 'jason'; name: string; state: string; problems?: Record<string, unknown> }>;
-  };
+  } | null;
 }
 
 export interface RawSectionInfo {
@@ -476,6 +498,11 @@ export interface PendingPatch {
   };
   itemsAdd: Array<{ owner: 'lucia' | 'jason'; item: string }>;
   tattoosAdd: Array<{ owner: 'lucia' | 'jason'; item: string }>;
+  tattoosRemove: Array<{ owner: 'lucia' | 'jason'; item: string }>;
+  outfits: {
+    lucia: { add: string[]; clear: string[] };
+    jason: { add: string[]; clear: string[] };
+  };
   barber: Record<string, Record<string, string>>;
   fixInventory: Record<string, boolean>;
   completion: Record<string, unknown>;
@@ -493,6 +520,8 @@ export function createEmptyPatch(): PendingPatch {
     garage: { add: [], remove: [], plates: [], upgrades: [], propertiesGive: [] },
     itemsAdd: [],
     tattoosAdd: [],
+    tattoosRemove: [],
+    outfits: { lucia: { add: [], clear: [] }, jason: { add: [], clear: [] } },
     barber: {},
     fixInventory: {},
     completion: {},
@@ -509,7 +538,8 @@ export function countPendingEdits(p: PendingPatch): number {
   n += (p.consumables.lucia ? 1 : 0) + (p.consumables.jason ? 1 : 0);
   n += (p.missingAmmo.lucia ? 1 : 0) + (p.missingAmmo.jason ? 1 : 0);
   n += p.garage.add.length + p.garage.remove.length + p.garage.plates.length + p.garage.upgrades.length + p.garage.propertiesGive.length;
-  n += p.itemsAdd.length + p.tattoosAdd.length;
+  n += p.itemsAdd.length + p.tattoosAdd.length + p.tattoosRemove.length;
+  n += p.outfits.lucia.add.length + p.outfits.lucia.clear.length + p.outfits.jason.add.length + p.outfits.jason.clear.length;
   n += Object.values(p.barber).reduce((acc, obj) => acc + Object.keys(obj).length, 0);
   n += Object.values(p.fixInventory).filter(Boolean).length;
   n += Object.keys(p.completion).length;
@@ -548,7 +578,24 @@ export function buildPatchPayload(slotFile: string, p: PendingPatch): Record<str
   if (Object.keys(gObj).length > 0) body.garage = gObj;
 
   if (p.itemsAdd.length > 0) body.items = { add: p.itemsAdd };
-  if (p.tattoosAdd.length > 0) body.tattoos = { add: p.tattoosAdd };
+  if (p.tattoosAdd.length > 0 || p.tattoosRemove.length > 0) {
+    body.tattoos = {
+      ...(p.tattoosAdd.length > 0 ? { add: p.tattoosAdd } : {}),
+      ...(p.tattoosRemove.length > 0 ? { remove: p.tattoosRemove } : {})
+    };
+  }
+
+  const outfitsClean: Record<string, { add?: string[]; clear?: string[] }> = {};
+  for (const who of ['lucia', 'jason'] as const) {
+    const o = p.outfits[who];
+    if (o.add.length > 0 || o.clear.length > 0) {
+      outfitsClean[who] = {
+        ...(o.add.length > 0 ? { add: o.add } : {}),
+        ...(o.clear.length > 0 ? { clear: o.clear } : {})
+      };
+    }
+  }
+  if (Object.keys(outfitsClean).length > 0) body.outfits = outfitsClean;
 
   const barberClean: Record<string, Record<string, string>> = {};
   for (const [who, vals] of Object.entries(p.barber)) {

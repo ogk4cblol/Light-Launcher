@@ -31,7 +31,7 @@ export const TrophiesPanel: React.FC<TrophiesPanelProps> = ({
     return (trophies?.trophies || []).filter((t) => {
       if (grade === 'settable' && !t.settable) return false;
       if (grade !== 'all' && grade !== 'settable' && t.grade !== grade) return false;
-      if (q && !t.name.toLowerCase().includes(q) && !t.req.toLowerCase().includes(q)) return false;
+      if (q && !String(t.name ?? '').toLowerCase().includes(q) && !String(t.req ?? '').toLowerCase().includes(q)) return false;
       return true;
     });
   }, [trophies?.trophies, grade, query]);

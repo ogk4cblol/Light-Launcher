@@ -39,7 +39,7 @@ export const RawInspectorPanel: React.FC<RawInspectorPanelProps> = ({
   const filteredSections = useMemo(() => {
     const q = secQuery.trim().toLowerCase();
     if (!q) return sections;
-    return sections.filter((s) => s.name.toLowerCase().includes(q) || s.hash.toLowerCase().includes(q));
+    return sections.filter((s) => String(s.name ?? '').toLowerCase().includes(q) || String(s.hash ?? '').toLowerCase().includes(q));
   }, [sections, secQuery]);
 
   useEffect(() => {

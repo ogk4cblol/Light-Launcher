@@ -57,14 +57,14 @@ export const GaragePanel: React.FC<GaragePanelProps> = ({
     const q = search.trim().toLowerCase();
     return (garage?.catalogue || [])
       .filter((c) => classFilter === 'ALL' || c.class === classFilter)
-      .filter((c) => !q || c.label.toLowerCase().includes(q) || (c.class || '').toLowerCase().includes(q))
+      .filter((c) => !q || String(c.label ?? '').toLowerCase().includes(q) || String(c.class ?? '').toLowerCase().includes(q))
       .slice(0, 120);
   }, [garage?.catalogue, classFilter, search]);
 
   const filteredStandouts = useMemo(() => {
     const q = search.trim().toLowerCase();
     return (garage?.standouts || [])
-      .filter((s) => !q || s.name.toLowerCase().includes(q) || s.model.toLowerCase().includes(q))
+      .filter((s) => !q || String(s.name ?? '').toLowerCase().includes(q) || String(s.model ?? '').toLowerCase().includes(q))
       .slice(0, 100);
   }, [garage?.standouts, search]);
 

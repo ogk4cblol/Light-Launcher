@@ -60,9 +60,9 @@ export function CustomSelect<T extends string = string>({
     if (!q) return options;
     return options.filter(
       (o) =>
-        o.label.toLowerCase().includes(q) ||
-        (o.description && o.description.toLowerCase().includes(q)) ||
-        (o.badge && o.badge.toLowerCase().includes(q))
+        String(o.label ?? '').toLowerCase().includes(q) ||
+        (o.description && String(o.description).toLowerCase().includes(q)) ||
+        (o.badge && String(o.badge).toLowerCase().includes(q))
     );
   }, [options, query]);
 

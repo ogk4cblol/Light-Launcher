@@ -11,12 +11,17 @@ import {
 } from './types';
 
 async function api<T>(method: 'GET' | 'POST', endpoint: string, body?: unknown): Promise<T> {
-  const res = await window.lightLauncher.saveEditorApi<T & { error?: string }>(method, endpoint, body);
+  const res = await window.lightLauncher.saveEditorApi<T & { error?: string; detail?: string }>(method, endpoint, body);
   if (res.statusCode >= 400) {
-    const msg =
-      (res.data && typeof res.data === 'object' && 'error' in res.data && res.data.error) ||
-      `Save Editor API error (${res.statusCode})`;
-    throw new Error(String(msg));
+    const errObj = res.data && typeof res.data === 'object' ? (res.data as { error?: string; detail?: string }) : null;
+    const code = errObj?.error ? String(errObj.error) : '';
+    const detail = errObj?.detail ? String(errObj.detail) : '';
+    const msg = code
+      ? detail
+        ? `${code}: ${detail}`
+        : code
+      : `Save Editor API error (${res.statusCode})`;
+    throw new Error(msg);
   }
   return res.data;
 }
@@ -168,15 +173,55 @@ export const saveEditorClient = {
     return api('GET', `/api/teleport/ground?x=${encodeURIComponent(x)}&y=${encodeURIComponent(y)}`);
   },
 
-  commitPatch(
+  async commitPatch(
     file: string,
-    payload: Record<string, unknown>
-  ): Promise<{ ok?: boolean; changes?: string[]; error?: string }> {
-    return api('POST', '/api/patch', { file, ...payload });
+    payload: Record<string, unknown>,
+    selectionId?: string | number | null
+  ): Promise<{ ok?: boolean; changes?: string[]; error?: string; state?: EngineState }> {
+    let selId = selectionId;
+    if (selId === undefined || selId === null || selId === '') {
+      const st = await this.getState();
+      selId = st.selectionId;
+    }
+    const res = await api<{ ok?: boolean; job?: unknown; changes?: string[]; error?: string }>(
+      'POST',
+      '/api/patch',
+      {
+        ...payload,
+        slot: file,
+        ...(selId !== undefined && selId !== null ? { selectionId: selId } : {})
+      }
+    );
+    if (res && typeof res === 'object' && 'job' in res && res.job) {
+      const finished = await this.waitForJob(90_000);
+      const updatedSlot = finished.slots.find((s) => s.file === file);
+      return {
+        ok: true,
+        changes: (updatedSlot?.changes || []).map((c) => c.label || ''),
+        state: finished
+      };
+    }
+    return res;
   },
 
-  restoreOriginal(file: string): Promise<{ ok?: boolean }> {
-    return api('POST', '/api/restore', { file });
+  async restoreOriginal(
+    file: string,
+    selectionId?: string | number | null
+  ): Promise<{ ok?: boolean; state?: EngineState }> {
+    let selId = selectionId;
+    if (selId === undefined || selId === null || selId === '') {
+      const st = await this.getState();
+      selId = st.selectionId;
+    }
+    const res = await api<{ ok?: boolean; job?: unknown }>('POST', '/api/restore', {
+      slot: file,
+      ...(selId !== undefined && selId !== null ? { selectionId: selId } : {})
+    });
+    if (res && typeof res === 'object' && 'job' in res && res.job) {
+      const finished = await this.waitForJob(60_000);
+      return { ok: true, state: finished };
+    }
+    return res;
   },
 
   async waitForJob(timeoutMs = 30000): Promise<EngineState> {
@@ -205,8 +250,17 @@ export const saveEditorClient = {
     return api('POST', '/api/cancel', {});
   },
 
-  closeLocalEdit(): Promise<EngineState> {
-    return api('POST', '/api/local-close', {});
+  async closeLocalEdit(selectionId?: string | number | null): Promise<EngineState> {
+    let selId = selectionId;
+    if (selId === undefined || selId === null || selId === '') {
+      try {
+        const st = await this.getState();
+        selId = st.selectionId;
+      } catch {
+        // ignore
+      }
+    }
+    return api('POST', '/api/local-close', selId !== undefined && selId !== null ? { selectionId: selId } : {});
   },
 
   // --- Xbox Live Cloud Connected Storage (Xbox Series X|S) ---
