@@ -190,6 +190,10 @@ export const ConsoleTransferPanel: React.FC<ConsoleTransferPanelProps> = ({
 
   const handleXboxOpenEditor = () =>
     run('xbox-editor', async () => {
+      // Close any active PC local-edit session first so the engine doesn't reject with "busy"
+      if (engineState?.localEdit && !engineState?.xboxCloudSession) {
+        await saveEditorClient.closeLocalEdit().catch(() => {});
+      }
       await saveEditorClient.xboxOpenEditor(true);
       await saveEditorClient.waitForJob(60_000);
       await onOpenEditorAfterLoad('xbox');

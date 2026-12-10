@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.5.4] - 2026-12-09
+
+### Fixed
+- **Open Downloaded Xbox Cloud Saves in Save Editor**: Automatically closes any active PC local-edit session (`POST /api/local-close`) before opening downloaded Xbox Cloud saves (`POST /api/xbox-cloud/editor`), fixing the `"busy"` / `"Action completed."` error when switching from a PC save to an Xbox Cloud save.
+
 ## [1.5.3] - 2026-12-09
 
 ### Fixed

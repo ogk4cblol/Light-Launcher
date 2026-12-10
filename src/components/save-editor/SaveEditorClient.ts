@@ -194,6 +194,10 @@ export const saveEditorClient = {
     return api('POST', '/api/cancel', {});
   },
 
+  closeLocalEdit(): Promise<EngineState> {
+    return api('POST', '/api/local-close', {});
+  },
+
   // --- Xbox Live Cloud Connected Storage (Xbox Series X|S) ---
   xboxOpenApp(): Promise<{ opened?: boolean }> {
     return api('POST', '/api/xbox-cloud/app', {});
