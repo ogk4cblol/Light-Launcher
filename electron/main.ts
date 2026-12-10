@@ -6,7 +6,7 @@ import { execFile } from 'child_process';
 import { ConfigManager, readLarpOptionsIni, writeLarpGameDirTxt, writeLarpOptionsIni } from './services/config';
 import { detectHardware } from './services/hardware';
 import { autoDetectDirectories, validateGameDirectory } from './services/gameValidator';
-import { fetchGitHubReleases, fetchGitHubTags, resolveInstallPlan } from './services/releaseResolver';
+import { buildReleaseCatalog, fetchGitHubReleases, fetchGitHubTags, resolveInstallPlan } from './services/releaseResolver';
 import { DownloadManager } from './services/downloadManager';
 import {
   buildLarpUninstallPreview,
@@ -259,7 +259,12 @@ function registerIpcHandlers(): void {
 
   // Game Launch & Stop
   ipcMain.handle('game:launch', async (_e, withoutMods?: boolean) => {
-    const settings = configManager.getSettings();
+    const rawSettings = configManager.getSettings();
+    const effectiveLarpDir =
+      rawSettings.activeRuntime === 'larp-amd' && rawSettings.larpAmdDir
+        ? rawSettings.larpAmdDir
+        : rawSettings.larpDir;
+    const settings = { ...rawSettings, larpDir: effectiveLarpDir };
     const hardware = await getHardware();
     larpManager.launchGame({
       settings,
@@ -336,7 +341,7 @@ function registerIpcHandlers(): void {
 
     const plan = resolveInstallPlan(fetched.releases, {
       gpuVendor,
-      channel: s.releaseChannel,
+      channel: 'stable',
       installedBaseVersion: runtimeCheck.manifest?.baseVersion || runtimeCheck.version,
       installedGpuVendor: runtimeCheck.gpuVendor === 'unknown' ? null : runtimeCheck.gpuVendor
     });
@@ -348,15 +353,15 @@ function registerIpcHandlers(): void {
     const s = configManager.getSettings();
     const hw = await getHardware();
     const gpuVendor = s.preferredGpuVendor === 'auto' ? hw.recommendedGpuBuild : s.preferredGpuVendor;
-    const fetched = await fetchGitHubReleases(s.larpRepoSlug);
+    const fetched = await fetchGitHubReleases(s.larpRepoSlug, 5, true);
     if (fetched.error) throw new Error(fetched.error);
 
     const runtimeCheck = validateLarpInstallation(s.larpDir);
     const plan = resolveInstallPlan(fetched.releases, {
       gpuVendor,
-      channel: s.releaseChannel,
+      channel: targetVersion ? 'experimental' : 'stable',
       targetVersion,
-      installedBaseVersion: runtimeCheck.manifest?.baseVersion || runtimeCheck.version,
+      installedBaseVersion: targetVersion ? null : runtimeCheck.manifest?.baseVersion || runtimeCheck.version,
       installedGpuVendor: runtimeCheck.gpuVendor === 'unknown' ? null : runtimeCheck.gpuVendor
     });
 
@@ -745,21 +750,69 @@ function registerIpcHandlers(): void {
       configManager.updateSettings({ darnerDir: darnerStatus.installDir });
     }
 
-    const [darnerFeed, larpFeed, larpTags] = await Promise.all([
-      fetchDarnerReleases(15),
+    const larpAmdRepo = s.larpAmdRepoSlug || 'iceboerg00/larp-amd';
+    const defaultLarpAmdDir = path.join(os.homedir(), 'Downloads', 'larp-amd');
+    const activeLarpAmdDir =
+      (s.larpAmdDir && fs.existsSync(path.join(s.larpAmdDir, 'bin', 'larp.exe')) ? s.larpAmdDir : null) ||
+      (fs.existsSync(path.join(defaultLarpAmdDir, 'bin', 'larp.exe')) ? defaultLarpAmdDir : null) ||
+      s.larpAmdDir ||
+      defaultLarpAmdDir;
+    if (
+      activeLarpAmdDir &&
+      activeLarpAmdDir !== s.larpAmdDir &&
+      fs.existsSync(path.join(activeLarpAmdDir, 'bin', 'larp.exe'))
+    ) {
+      configManager.updateSettings({ larpAmdDir: activeLarpAmdDir });
+    }
+    const larpAmdCheck = validateLarpInstallation(activeLarpAmdDir);
+
+    const [darnerFeed, larpFeed, larpTags, larpAmdFeed] = await Promise.all([
+      fetchDarnerReleases(20),
       fetchGitHubReleases(s.larpRepoSlug),
-      fetchGitHubTags(s.larpRepoSlug, 10)
+      fetchGitHubTags(s.larpRepoSlug, 10),
+      fetchGitHubReleases(larpAmdRepo)
     ]);
 
+    // Always default to LATEST STABLE (never auto-update to pre-release/experimental)
     const larpPlan = resolveInstallPlan(larpFeed.releases, {
       gpuVendor,
-      channel: s.releaseChannel,
+      channel: 'stable',
       installedBaseVersion: larpCheck.manifest?.baseVersion || larpCheck.version,
       installedGpuVendor: larpCheck.gpuVendor === 'unknown' ? null : larpCheck.gpuVendor
     });
+    const larpAvailableReleases = buildReleaseCatalog(larpFeed.releases, gpuVendor);
 
-    // Determine Darner version match (if installed externally, compare SHA or tag)
+    const larpAmdPlan = resolveInstallPlan(larpAmdFeed.releases, {
+      gpuVendor: 'amd',
+      channel: 'stable',
+      installedBaseVersion: larpAmdCheck.manifest?.baseVersion || larpAmdCheck.version,
+      installedGpuVendor: 'amd'
+    });
+    const larpAmdAvailableReleases = buildReleaseCatalog(larpAmdFeed.releases, 'any');
+
+    // Determine Darner latest STABLE version & build version catalog
     const darnerLatestTag = darnerFeed.latest?.tagName || null;
+    const darnerLatestPre = darnerFeed.releases.find((r) => r.prerelease && r.exeAsset)?.tagName || null;
+    const darnerAvailableReleases = darnerFeed.releases
+      .filter((r) => Boolean(r.exeAsset))
+      .map((r) => ({
+        tagName: r.tagName,
+        name: r.name,
+        prerelease: r.prerelease,
+        isLatestStable: r.tagName === darnerLatestTag && !r.prerelease,
+        isLatestPrerelease: r.tagName === darnerLatestPre && r.prerelease,
+        publishedAt: r.publishedAt,
+        htmlUrl: r.htmlUrl,
+        assetName: r.exeAsset?.name || 'darner.exe',
+        sizeBytes: r.exeAsset?.size || 0,
+        body: r.body
+      }))
+      .sort((a, b) => {
+        if (a.isLatestStable !== b.isLatestStable) return a.isLatestStable ? -1 : 1;
+        if (a.isLatestPrerelease !== b.isLatestPrerelease) return a.isLatestPrerelease ? -1 : 1;
+        return compareDarnerVersions(b.tagName, a.tagName);
+      });
+
     const darnerUpdateAvailable = Boolean(
       darnerStatus.installed &&
         darnerLatestTag &&
@@ -777,6 +830,16 @@ function registerIpcHandlers(): void {
         larpPlan.targetVersion !== larpCheck.version
     );
 
+    const larpAmdLatestTag = larpAmdPlan.resolvable
+      ? larpAmdPlan.targetVersion
+      : larpAmdAvailableReleases[0]?.tagName || null;
+    const larpAmdUpdateAvailable = Boolean(
+      larpAmdCheck.valid &&
+        larpAmdPlan.resolvable &&
+        larpAmdPlan.targetVersion &&
+        larpAmdPlan.targetVersion !== larpAmdCheck.version
+    );
+
     const larpConflicts: string[] = [];
     if (
       activeLarpDir &&
@@ -791,6 +854,7 @@ function registerIpcHandlers(): void {
         status: darnerStatus,
         latestRelease: darnerFeed.latest,
         releases: darnerFeed.releases,
+        availableReleases: darnerAvailableReleases,
         updateAvailable: darnerUpdateAvailable,
         fetchError: darnerFeed.error,
         running: darnerManager.isRunning()
@@ -809,10 +873,28 @@ function registerIpcHandlers(): void {
         latestVersion: larpLatestTag,
         updateAvailable: larpUpdateAvailable,
         plan: larpPlan,
+        availableReleases: larpAvailableReleases,
         releases: larpFeed.releases,
         tags: larpTags.tags,
         fetchError: larpFeed.error,
         running: larpManager.isGameRunning()
+      },
+      larpAmd: {
+        installed:
+          larpAmdCheck.valid || Boolean(activeLarpAmdDir && fs.existsSync(path.join(activeLarpAmdDir, 'bin', 'larp.exe'))),
+        valid: larpAmdCheck.valid,
+        installDir: activeLarpAmdDir,
+        installedVersion: larpAmdCheck.version,
+        gpuVendor: 'amd',
+        missingFiles: larpAmdCheck.missingFiles,
+        manifest: larpAmdCheck.manifest,
+        detectedExternally: Boolean(larpAmdCheck.valid && !larpAmdCheck.manifest),
+        latestVersion: larpAmdLatestTag,
+        updateAvailable: larpAmdUpdateAvailable,
+        plan: larpAmdPlan,
+        availableReleases: larpAmdAvailableReleases,
+        fetchError: larpAmdFeed.error,
+        running: larpManager.isGameRunning() && s.activeRuntime === 'larp-amd'
       },
       hardware: {
         gpuName: hw.primaryGpu.name,
@@ -820,6 +902,55 @@ function registerIpcHandlers(): void {
         osVersion: hw.osVersion
       }
     };
+  });
+
+  ipcMain.handle('runtime:install-larp-amd', async (_e, targetVersion?: string) => {
+    const s = configManager.getSettings();
+    const repo = s.larpAmdRepoSlug || 'iceboerg00/larp-amd';
+    const fetched = await fetchGitHubReleases(repo, 5, true);
+    if (fetched.error) throw new Error(fetched.error);
+
+    const targetDir = s.larpAmdDir || path.join(os.homedir(), 'Downloads', 'larp-amd');
+    const plan = resolveInstallPlan(fetched.releases, {
+      gpuVendor: 'amd',
+      channel: targetVersion ? 'experimental' : 'stable',
+      targetVersion,
+      installedBaseVersion: null,
+      installedGpuVendor: 'amd'
+    });
+    if (!plan.resolvable) {
+      throw new Error(plan.errorReason || `Could not resolve ${targetVersion || 'latest stable'} release from ${repo}.`);
+    }
+
+    const manifest = await larpManager.executeInstallPlan({
+      plan,
+      targetDir,
+      downloadCacheDir: s.downloadCacheDir,
+      downloadManager,
+      onLog: (m, l) => diagnostics.log('runtime', m, l || 'info')
+    });
+    if (s.gameDir) writeLarpGameDirTxt(targetDir, s.gameDir);
+    configManager.updateSettings({ larpAmdDir: targetDir });
+    notifyStateChanged();
+    return manifest;
+  });
+
+  ipcMain.handle('larp-amd:uninstall-preview', () => {
+    const s = configManager.getSettings();
+    const dir = s.larpAmdDir || path.join(os.homedir(), 'Downloads', 'larp-amd');
+    return buildLarpUninstallPreview(dir);
+  });
+
+  ipcMain.handle('larp-amd:uninstall', () => {
+    const s = configManager.getSettings();
+    const dir = s.larpAmdDir || path.join(os.homedir(), 'Downloads', 'larp-amd');
+    if (larpManager.isGameRunning() && s.activeRuntime === 'larp-amd') {
+      throw new Error('Close GTA VI before uninstalling LarpCity AMD.');
+    }
+    const res = safeUninstallLarp(dir, (m, l) => diagnostics.log('runtime', m, l));
+    diagnostics.log('runtime', `Safely uninstalled LarpCity AMD (${res.removedItems.length} items removed).`);
+    notifyStateChanged();
+    return { removed: res.removedItems, ...res };
   });
 
   ipcMain.handle('darner:install', async (_e, opts?: { targetDir?: string; targetVersion?: string }) => {

@@ -157,7 +157,7 @@ export async function fetchDarnerReleases(limit = 20): Promise<{
           tagName: r.tag_name,
           name: r.name || r.tag_name,
           body: r.body || '',
-          prerelease: Boolean(r.prerelease),
+          prerelease: Boolean(r.prerelease) || /-(rc|alpha|beta|test|pre)/i.test(r.tag_name),
           publishedAt: r.published_at || r.created_at || '',
           htmlUrl: r.html_url || `${DARNER_REPO_URL}/releases/tag/${encodeURIComponent(r.tag_name)}`,
           exeAsset,

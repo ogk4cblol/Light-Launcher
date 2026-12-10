@@ -23,7 +23,7 @@ import {
 import { ConsolePreset, InstallPlan, LauncherStateSnapshot, RuntimeId } from '../../electron/services/types';
 import { DROPDOWN_VARIANTS, HERO_ITEM, HERO_STAGGER } from '../lib/motion';
 import { GtaViLogo } from './GtaViLogo';
-import { DarnerIcon, LarpIcon, RuntimeInspection } from './RuntimeManagerPanel';
+import { DarnerIcon, LarpAmdIcon, LarpIcon, RuntimeInspection } from './RuntimeManagerPanel';
 
 interface HomeViewProps {
   state: LauncherStateSnapshot;
@@ -101,6 +101,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
   const darner = runtimeInspection?.darner;
   const larp = runtimeInspection?.larp;
+  const larpAmd = runtimeInspection?.larpAmd;
 
   const darnerInstalled = Boolean(darner?.status.installed);
   const darnerValid = Boolean(darner?.status.valid);
@@ -113,23 +114,51 @@ export const HomeView: React.FC<HomeViewProps> = ({
       (pendingUpdate && pendingUpdate.resolvable && pendingUpdate.targetVersion !== runtimeVersion)
   );
 
-  const selectedInstalled = activeRuntime === 'darner' ? darnerInstalled : larpInstalled;
-  const selectedValid = activeRuntime === 'darner' ? darnerValid : larpValid;
-  const selectedOutdated = activeRuntime === 'darner' ? darnerOutdated : larpOutdated;
+  const larpAmdInstalled = Boolean(larpAmd?.installed);
+  const larpAmdValid = Boolean(larpAmd?.valid);
+  const larpAmdOutdated = Boolean(larpAmd?.updateAvailable && larpAmd?.plan.resolvable);
+
+  const selectedInstalled =
+    activeRuntime === 'darner'
+      ? darnerInstalled
+      : activeRuntime === 'larp-amd'
+        ? larpAmdInstalled
+        : larpInstalled;
+  const selectedValid =
+    activeRuntime === 'darner'
+      ? darnerValid
+      : activeRuntime === 'larp-amd'
+        ? larpAmdValid
+        : larpValid;
+  const selectedOutdated =
+    activeRuntime === 'darner'
+      ? darnerOutdated
+      : activeRuntime === 'larp-amd'
+        ? larpAmdOutdated
+        : larpOutdated;
   const selectedInstalledVer =
     activeRuntime === 'darner'
       ? darner?.status.installedVersion || (darnerInstalled ? 'External build' : 'Not installed')
-      : larp?.installedVersion || runtimeVersion || (larpInstalled ? 'Detected' : 'Not installed');
+      : activeRuntime === 'larp-amd'
+        ? larpAmd?.installedVersion || (larpAmdInstalled ? 'Detected' : 'Not installed')
+        : larp?.installedVersion || runtimeVersion || (larpInstalled ? 'Detected' : 'Not installed');
   const selectedLatestVer =
     activeRuntime === 'darner'
       ? darner?.latestRelease?.tagName || 'Checking...'
-      : larp?.latestVersion || pendingUpdate?.targetVersion || 'Checking...';
+      : activeRuntime === 'larp-amd'
+        ? larpAmd?.latestVersion || 'Checking...'
+        : larp?.latestVersion || pendingUpdate?.targetVersion || 'Checking...';
   const selectedDir =
     activeRuntime === 'darner'
       ? darner?.status.installDir || settings.darnerDir || 'Auto-resolved'
-      : larp?.installDir || settings.larpDir || 'Not configured';
+      : activeRuntime === 'larp-amd'
+        ? larpAmd?.installDir || settings.larpAmdDir || 'Not configured'
+        : larp?.installDir || settings.larpDir || 'Not configured';
 
-  let primaryLabel = activeRuntime === 'darner' ? 'PLAY (DARNER)' : 'PLAY';
+  const runtimeTitle =
+    activeRuntime === 'darner' ? 'DARNER' : activeRuntime === 'larp-amd' ? 'LARP-AMD' : 'LARPCITY';
+  let primaryLabel =
+    activeRuntime === 'darner' ? 'PLAY (DARNER)' : activeRuntime === 'larp-amd' ? 'PLAY (LARP-AMD)' : 'PLAY';
   let primaryClass = 'play-btn';
   if (gameRunning) {
     primaryLabel = 'RUNNING';
@@ -141,13 +170,13 @@ export const HomeView: React.FC<HomeViewProps> = ({
     primaryLabel = 'LOCATE GAME';
     primaryClass = 'play-btn repair';
   } else if (!selectedInstalled) {
-    primaryLabel = activeRuntime === 'darner' ? 'INSTALL DARNER' : 'INSTALL LARPCITY';
+    primaryLabel = `INSTALL ${runtimeTitle}`;
     primaryClass = 'play-btn update';
   } else if (!selectedValid) {
-    primaryLabel = activeRuntime === 'darner' ? 'REPAIR DARNER' : 'REPAIR LARPCITY';
+    primaryLabel = `REPAIR ${runtimeTitle}`;
     primaryClass = 'play-btn repair';
   } else if (selectedOutdated) {
-    primaryLabel = activeRuntime === 'darner' ? 'UPDATE DARNER' : 'UPDATE LARPCITY';
+    primaryLabel = `UPDATE ${runtimeTitle}`;
     primaryClass = 'play-btn update';
   }
 
@@ -284,7 +313,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
               <div style={{ height: 1, background: 'rgba(255,255,255,0.08)', margin: '5px 0' }} />
               <button
                 className="dropdown-item"
-                disabled={!isReady || gameRunning || activeRuntime !== 'larpcity'}
+                disabled={!isReady || gameRunning || activeRuntime === 'darner'}
                 onClick={() => {
                   setMenuOpen(false);
                   onLaunchWithoutMods();
@@ -325,8 +354,20 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 </span>
               </span>
               <span className="console-value">
-                {activeRuntime === 'darner' ? <DarnerIcon size={16} /> : <LarpIcon size={16} />}
-                <span>{activeRuntime === 'darner' ? 'Darner' : 'LarpCity'}</span>
+                {activeRuntime === 'darner' ? (
+                  <DarnerIcon size={16} />
+                ) : activeRuntime === 'larp-amd' ? (
+                  <LarpAmdIcon size={16} />
+                ) : (
+                  <LarpIcon size={16} />
+                )}
+                <span>
+                  {activeRuntime === 'darner'
+                    ? 'Darner'
+                    : activeRuntime === 'larp-amd'
+                      ? 'LarpCity AMD'
+                      : 'LarpCity'}
+                </span>
               </span>
             </div>
             <motion.span
@@ -363,6 +404,24 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
                     {larpValid ? `Installed ${larp?.installedVersion || runtimeVersion || 'Ready'}` : 'Not installed'} ·
                     Latest {larp?.latestVersion || 'GitHub'}
+                  </span>
+                </button>
+                <button
+                  className={`console-option ${activeRuntime === 'larp-amd' ? 'selected' : ''}`}
+                  onClick={() => {
+                    setRuntimeOpen(false);
+                    onSelectRuntime('larp-amd');
+                  }}
+                >
+                  <span style={{ fontWeight: 600, fontSize: 13, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+                      <LarpAmdIcon size={17} /> LarpCity AMD
+                    </span>
+                    {activeRuntime === 'larp-amd' && <Check size={14} color="#86efac" />}
+                  </span>
+                  <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                    {larpAmdValid ? `Installed ${larpAmd?.installedVersion || 'Ready'}` : 'Not installed'} ·
+                    Latest {larpAmd?.latestVersion || 'iceboerg00/larp-amd'}
                   </span>
                 </button>
                 <button

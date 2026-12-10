@@ -101,6 +101,9 @@ const api = {
   removeManagedMod: (modId: string) => ipcRenderer.invoke('mods:remove-managed', modId),
 
   // Light Launcher Self-Updater (HTTPS VPS API + Ed25519 Signed Releases)
+  installLarpAmdPlan: (targetVersion?: string) => ipcRenderer.invoke('runtime:install-larp-amd', targetVersion),
+  larpAmdUninstallPreview: () => ipcRenderer.invoke('larp-amd:uninstall-preview'),
+  larpAmdUninstall: () => ipcRenderer.invoke('larp-amd:uninstall'),
   launcherUpdaterGetState: () => ipcRenderer.invoke('launcher-updater:state'),
   launcherUpdaterCheck: () => ipcRenderer.invoke('launcher-updater:check'),
   launcherUpdaterDownload: () => ipcRenderer.invoke('launcher-updater:download'),

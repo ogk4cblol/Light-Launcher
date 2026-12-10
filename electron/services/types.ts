@@ -2,7 +2,20 @@ export type ConsolePreset = 'series-x' | 'series-s';
 export type GpuVendor = 'nvidia' | 'amd' | 'intel' | 'unknown';
 export type ReleaseChannel = 'stable' | 'experimental';
 export type NavTab = 'play' | 'mods' | 'saves' | 'save-garage' | 'settings' | 'log' | 'crash';
-export type RuntimeId = 'larpcity' | 'darner';
+export type RuntimeId = 'larpcity' | 'larp-amd' | 'darner';
+
+export interface RuntimeReleaseOption {
+  tagName: string;
+  name: string;
+  prerelease: boolean;
+  isLatestStable: boolean;
+  isLatestPrerelease: boolean;
+  publishedAt: string;
+  htmlUrl: string;
+  assetName: string;
+  sizeBytes: number;
+  body: string;
+}
 export type SavePlatformId = 'pcport' | 'xbox' | 'ps5' | 'jsav' | 'unknown';
 
 export interface DiscoveredSaveSlot {
@@ -48,6 +61,7 @@ export interface LauncherSettings {
   onboardingCompleted: boolean;
   gameDir: string;
   larpDir: string;
+  larpAmdDir: string;
   darnerDir: string;
   activeRuntime: RuntimeId;
   versionsRootDir: string;
@@ -87,6 +101,7 @@ export interface LauncherSettings {
   uiDensity: 'comfortable' | 'compact';
   reducedMotion: boolean;
   larpRepoSlug: string; // default: 'larpcity/larp'
+  larpAmdRepoSlug: string; // default: 'iceboerg00/larp-amd'
   menyooRepoSlug: string; // default: 'joeplenty/menyoo-dx12'
   launcherRepoSlug: string; // empty until public repo is configured
   launchOnStartup: boolean;

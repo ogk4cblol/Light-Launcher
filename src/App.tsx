@@ -144,6 +144,21 @@ export default function App() {
         }
         return;
       }
+      if (activeRt === 'larp-amd') {
+        if (inspected?.larpAmd?.updateAvailable) {
+          if (!silent) {
+            pushToast(
+              `LarpCity AMD ${inspected.larpAmd.latestVersion || 'update'} is available.`,
+              'info',
+              'LarpCity AMD Update Available'
+            );
+            setRuntimeManagerOpen(true);
+          }
+        } else if (!silent) {
+          pushToast('LarpCity AMD runtime is up to date.', 'success');
+        }
+        return;
+      }
       if (res.plan && res.plan.resolvable) {
         const isNewer = res.plan.targetVersion !== snap.runtimeVersion;
         const isSkipped = snap.settings.skippedLarpVersions.includes(res.plan.targetVersion);
@@ -259,7 +274,9 @@ export default function App() {
         const target =
           activeRt === 'darner'
             ? runtimeInspection?.darner.status.installDir || state.settings.darnerDir || state.settings.larpDir
-            : state.settings.larpDir;
+            : activeRt === 'larp-amd'
+              ? runtimeInspection?.larpAmd?.installDir || state.settings.larpAmdDir || state.settings.larpDir
+              : state.settings.larpDir;
         await window.lightLauncher.openPath(target);
       } else if (kind === 'saves') {
         const res = await window.lightLauncher.listSaves();
@@ -284,7 +301,8 @@ export default function App() {
     if (runtime === (state.settings.activeRuntime || 'larpcity')) return;
     await updateSettings({ activeRuntime: runtime });
     await refreshRuntimeInspection();
-    pushToast(`Switched active runtime to ${runtime === 'darner' ? 'Darner' : 'LarpCity'}.`, 'success');
+    const label = runtime === 'darner' ? 'Darner' : runtime === 'larp-amd' ? 'LarpCity AMD' : 'LarpCity';
+    pushToast(`Switched active runtime to ${label}.`, 'success');
   };
 
   const handlePrimaryAction = async () => {
@@ -325,6 +343,34 @@ export default function App() {
       return;
     }
 
+    if (activeRt === 'larp-amd') {
+      const amd = runtimeInspection?.larpAmd;
+      if (!amd?.installed || !amd?.valid || amd?.updateAvailable) {
+        setRuntimeBusy(true);
+        try {
+          const res = await window.lightLauncher.installLarpAmdPlan();
+          pushToast(
+            `${amd?.installed ? 'Updated' : 'Installed'} LarpCity AMD ${res.finalVersion}.`,
+            'success',
+            'LarpCity AMD Ready'
+          );
+          await refreshState();
+          await refreshRuntimeInspection();
+        } catch (e) {
+          pushToast(e instanceof Error ? e.message : String(e), 'error', 'LarpCity AMD Install Failed');
+        } finally {
+          setRuntimeBusy(false);
+        }
+        return;
+      }
+      try {
+        await window.lightLauncher.launchGame(false);
+      } catch (e) {
+        pushToast(e instanceof Error ? e.message : String(e), 'error', 'LarpCity AMD Launch Failed');
+      }
+      return;
+    }
+
     // LarpCity active runtime
     if (!state.runtimeValid) {
       setRuntimeManagerOpen(true);
@@ -357,6 +403,7 @@ export default function App() {
 
   const hasAnyRuntimeUpdate = Boolean(
     (pendingUpdate && pendingUpdate.resolvable && pendingUpdate.targetVersion !== state.runtimeVersion) ||
+      runtimeInspection?.larpAmd?.updateAvailable ||
       runtimeInspection?.darner?.updateAvailable
   );
 

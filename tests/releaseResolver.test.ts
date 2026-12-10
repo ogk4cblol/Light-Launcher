@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+  buildReleaseCatalog,
   compareVersions,
   extractRequiredBaseVersion,
   extractSha256ForAsset,
@@ -10,16 +11,16 @@ import { GitHubRelease } from '../electron/services/types';
 function makeRelease(
   tag: string,
   assets: { id: number; name: string; size?: number }[],
-  opts?: { prerelease?: boolean; body?: string }
+  opts?: { prerelease?: boolean; body?: string; name?: string; published_at?: string }
 ): GitHubRelease {
   return {
     id: Math.floor(Math.random() * 100000),
     tag_name: tag,
-    name: `LarpCity ${tag}`,
+    name: opts?.name || `LarpCity ${tag}`,
     body: opts?.body || '',
     prerelease: Boolean(opts?.prerelease),
     draft: false,
-    published_at: '2026-12-08T00:00:00Z',
+    published_at: opts?.published_at || '2026-12-08T00:00:00Z',
     html_url: `https://github.com/larpcity/larp/releases/tag/${tag}`,
     assets: assets.map((a) => ({
       id: a.id,
@@ -110,5 +111,88 @@ describe('Intelligent LarpCity Release Resolver', () => {
     const plan = resolveInstallPlan([], { gpuVendor: 'nvidia', channel: 'stable' });
     expect(plan.resolvable).toBe(false);
     expect(plan.errorReason).toMatch(/No binary releases/i);
+  });
+
+  it('keeps multi-platform LarpCity v1.3.0 (NVIDIA, AMD and Linux) as Latest Stable and ignores v1.3.1-rc.3 pre-release', () => {
+    const releases: GitHubRelease[] = [
+      makeRelease(
+        'v1.3.1-rc.3',
+        [{ id: 10, name: 'larp-v1.3.1-rc.3-windows-FULL.zip' }],
+        { prerelease: true, name: 'LarpCity v1.3.1 RC 3', published_at: '2026-12-08T00:00:00Z' }
+      ),
+      makeRelease(
+        'v1.3.0',
+        [
+          { id: 11, name: 'larp-v1.3.0-windows-FULL.zip' },
+          { id: 12, name: 'larp-v1.3.0-amd-windows-amd-FULL.zip' },
+          { id: 13, name: 'larp-v1.3.0-linux-FULL.tar.gz' }
+        ],
+        {
+          prerelease: false,
+          name: 'LarpCity v1.3.0 - NVIDIA, AMD and Linux',
+          published_at: '2026-12-07T00:00:00Z'
+        }
+      )
+    ];
+
+    const stablePlan = resolveInstallPlan(releases, { gpuVendor: 'nvidia', channel: 'stable' });
+    expect(stablePlan.resolvable).toBe(true);
+    expect(stablePlan.targetVersion).toBe('v1.3.0');
+    expect(stablePlan.steps[0].assetName).toBe('larp-v1.3.0-windows-FULL.zip');
+
+    // Explicit version pick still allows installing v1.3.1-rc.3
+    const manualPre = resolveInstallPlan(releases, {
+      gpuVendor: 'nvidia',
+      channel: 'experimental',
+      targetVersion: 'v1.3.1-rc.3'
+    });
+    expect(manualPre.resolvable).toBe(true);
+    expect(manualPre.targetVersion).toBe('v1.3.1-rc.3');
+  });
+
+  it('resolves iceboerg00/larp-amd mixed calendar & semver tags (amd-4.6.1 over v2026.12.06-amd-4.5.1) and excludes prereleases on stable', () => {
+    const releases: GitHubRelease[] = [
+      makeRelease('amd-4.6.1', [{ id: 21, name: 'larp-amd-4.6.1.zip' }], {
+        prerelease: false,
+        published_at: '2026-12-09T12:00:00Z'
+      }),
+      makeRelease('amd-4.6', [{ id: 22, name: 'larp-amd-4.6.zip' }], {
+        prerelease: false,
+        published_at: '2026-12-08T12:00:00Z'
+      }),
+      makeRelease('v2026.12.06-amd-4.5.1', [{ id: 23, name: 'larp-amd-4.5.1.zip' }], {
+        prerelease: false,
+        published_at: '2026-12-06T12:00:00Z'
+      }),
+      makeRelease('v2026.12.06-amd-4.3-test1', [{ id: 24, name: 'larp-amd-4.3-test1.zip' }], {
+        prerelease: true,
+        published_at: '2026-12-05T12:00:00Z'
+      })
+    ];
+
+    const plan = resolveInstallPlan(releases, { gpuVendor: 'amd', channel: 'stable' });
+    expect(plan.resolvable).toBe(true);
+    expect(plan.targetVersion).toBe('amd-4.6.1');
+
+    const catalog = buildReleaseCatalog(releases, 'amd');
+    expect(catalog[0].tagName).toBe('amd-4.6.1');
+    expect(catalog[0].isLatestStable).toBe(true);
+    expect(catalog[1].tagName).toBe('v2026.12.06-amd-4.3-test1');
+    expect(catalog[1].isLatestPrerelease).toBe(true);
+    expect(catalog.map((c) => c.tagName)).toEqual([
+      'amd-4.6.1',
+      'v2026.12.06-amd-4.3-test1',
+      'amd-4.6',
+      'v2026.12.06-amd-4.5.1'
+    ]);
+
+    // Explicit older version install works cleanly
+    const olderPlan = resolveInstallPlan(releases, {
+      gpuVendor: 'amd',
+      channel: 'experimental',
+      targetVersion: 'v2026.12.06-amd-4.5.1'
+    });
+    expect(olderPlan.resolvable).toBe(true);
+    expect(olderPlan.targetVersion).toBe('v2026.12.06-amd-4.5.1');
   });
 });

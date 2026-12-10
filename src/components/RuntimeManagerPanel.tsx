@@ -19,8 +19,9 @@ import {
   Wrench,
   X
 } from 'lucide-react';
-import { DownloadTask, RuntimeId } from '../../electron/services/types';
+import { DownloadTask, RuntimeId, RuntimeReleaseOption } from '../../electron/services/types';
 import { MODAL_BACKDROP_VARIANTS, MODAL_CARD_VARIANTS } from '../lib/motion';
+import { CustomSelect } from './ui/CustomSelect';
 
 export interface RuntimeInspection {
   darner: {
@@ -57,6 +58,7 @@ export interface RuntimeInspection {
       publishedAt: string;
       htmlUrl: string;
     }>;
+    availableReleases?: RuntimeReleaseOption[];
     updateAvailable: boolean;
     fetchError: string | null;
     running: boolean;
@@ -85,7 +87,34 @@ export interface RuntimeInspection {
       publishedAt: string;
       htmlUrl: string;
     };
+    availableReleases?: RuntimeReleaseOption[];
     tags: Array<{ name: string; sha: string; htmlUrl: string }>;
+    fetchError: string | null;
+    running: boolean;
+  };
+  larpAmd?: {
+    installed: boolean;
+    valid: boolean;
+    installDir: string;
+    installedVersion: string | null;
+    gpuVendor: string;
+    missingFiles: string[];
+    detectedExternally: boolean;
+    latestVersion: string | null;
+    updateAvailable: boolean;
+    plan: {
+      resolvable: boolean;
+      targetVersion: string;
+      baseVersion: string | null;
+      steps: Array<{ order: number; releaseTag: string; assetName: string; kind: string; size: number }>;
+      totalDownloadBytes: number;
+      warnings: string[];
+      errorReason: string | null;
+      releaseNotes: string;
+      publishedAt: string;
+      htmlUrl: string;
+    };
+    availableReleases?: RuntimeReleaseOption[];
     fetchError: string | null;
     running: boolean;
   };
@@ -161,6 +190,48 @@ export const LarpIcon: React.FC<{ size?: number }> = ({ size = 28 }) => (
   </svg>
 );
 
+export const LarpAmdIcon: React.FC<{ size?: number }> = ({ size = 28 }) => (
+  <svg width={size} height={size} viewBox="0 0 40 40" fill="none" aria-hidden="true">
+    <defs>
+      <linearGradient id="llLarpAmdG" x1="0" y1="0" x2="40" y2="40">
+        <stop offset="0%" stopColor="#ef4444" />
+        <stop offset="100%" stopColor="#f97316" />
+      </linearGradient>
+    </defs>
+    <rect width="40" height="40" rx="11" fill="url(#llLarpAmdG)" fillOpacity="0.16" stroke="url(#llLarpAmdG)" strokeWidth="1.4" />
+    <path d="M12 11V29H24" stroke="#fca5a5" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />
+    <path d="M21 12H29V20" stroke="#fb923c" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+  </svg>
+);
+
+function buildVersionSelectOptions(
+  list: RuntimeReleaseOption[] | undefined,
+  latestStableTag: string | null | undefined
+): Array<{ value: string; label: string; badge?: string }> {
+  const opts: Array<{ value: string; label: string; badge?: string }> = [
+    {
+      value: '__latest_stable__',
+      label: latestStableTag ? `Latest Stable (${latestStableTag})` : 'Latest Stable',
+      badge: 'Recommended'
+    }
+  ];
+  if (!list || list.length === 0) return opts;
+  for (const r of list.slice(0, 18)) {
+    opts.push({
+      value: r.tagName,
+      label: r.tagName,
+      badge: r.isLatestStable
+        ? 'Stable'
+        : r.isLatestPrerelease
+          ? 'Latest Pre-Release'
+          : r.prerelease
+            ? 'Pre-Release'
+            : 'Previous'
+    });
+  }
+  return opts;
+}
+
 export const RuntimeManagerPanel: React.FC<RuntimeManagerPanelProps> = ({
   open,
   activeRuntime,
@@ -176,6 +247,9 @@ export const RuntimeManagerPanel: React.FC<RuntimeManagerPanelProps> = ({
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [notesModal, setNotesModal] = useState<{ title: string; version: string; body: string; url?: string } | null>(null);
   const [uninstallModal, setUninstallModal] = useState<UninstallModalState | null>(null);
+  const [selectedLarpVer, setSelectedLarpVer] = useState<string>('__latest_stable__');
+  const [selectedLarpAmdVer, setSelectedLarpAmdVer] = useState<string>('__latest_stable__');
+  const [selectedDarnerVer, setSelectedDarnerVer] = useState<string>('__latest_stable__');
 
   useEffect(() => {
     if (!open) return;
@@ -205,9 +279,11 @@ export const RuntimeManagerPanel: React.FC<RuntimeManagerPanelProps> = ({
     }
   };
 
-  const handleDarnerInstall = (mode: 'install' | 'update' | 'repair') =>
+  const handleDarnerInstall = (mode: 'install' | 'update' | 'repair', explicitTag?: string) =>
     runAction(`darner-${mode}`, async () => {
-      const manifest = await window.lightLauncher.darnerInstall();
+      const targetVersion =
+        explicitTag || (selectedDarnerVer !== '__latest_stable__' ? selectedDarnerVer : undefined);
+      const manifest = await window.lightLauncher.darnerInstall(targetVersion ? { targetVersion } : undefined);
       await onRefresh(true);
       onNotify(
         `Darner ${manifest.version} ${mode === 'repair' ? 'repaired and verified' : mode === 'update' ? 'updated' : 'installed'} cleanly.`,
@@ -229,15 +305,29 @@ export const RuntimeManagerPanel: React.FC<RuntimeManagerPanelProps> = ({
       );
     });
 
-  const handleLarpInstall = (mode: 'install' | 'update' | 'repair') =>
+  const handleLarpInstall = (mode: 'install' | 'update' | 'repair', explicitTag?: string) =>
     runAction(`larp-${mode}`, async () => {
-      const targetTag = inspection?.larp.plan.resolvable ? inspection.larp.plan.targetVersion : undefined;
+      const targetTag =
+        explicitTag || (selectedLarpVer !== '__latest_stable__' ? selectedLarpVer : undefined);
       const m = await window.lightLauncher.installLarpPlan(targetTag);
       await onRefresh(true);
       onNotify(
         `LarpCity ${m.finalVersion} ${mode === 'repair' ? 'repaired & reinstalled' : mode === 'update' ? 'updated' : 'installed'} cleanly from GitHub.`,
         'success',
         'LarpCity Ready'
+      );
+    });
+
+  const handleLarpAmdInstall = (mode: 'install' | 'update' | 'repair', explicitTag?: string) =>
+    runAction(`larp-amd-${mode}`, async () => {
+      const targetTag =
+        explicitTag || (selectedLarpAmdVer !== '__latest_stable__' ? selectedLarpAmdVer : undefined);
+      const m = await window.lightLauncher.installLarpAmdPlan(targetTag);
+      await onRefresh(true);
+      onNotify(
+        `LarpCity AMD ${m.finalVersion} ${mode === 'repair' ? 'repaired & reinstalled' : mode === 'update' ? 'updated' : 'installed'} cleanly from GitHub.`,
+        'success',
+        'LarpCity AMD Ready'
       );
     });
 
@@ -248,6 +338,15 @@ export const RuntimeManagerPanel: React.FC<RuntimeManagerPanelProps> = ({
         setUninstallModal({
           runtime: 'darner',
           title: 'Uninstall Darner Runtime?',
+          installDir: preview.installDir,
+          itemsToRemove: preview.itemsToRemove,
+          preservedItems: preview.preservedItems
+        });
+      } else if (runtime === 'larp-amd') {
+        const preview = await window.lightLauncher.larpAmdUninstallPreview();
+        setUninstallModal({
+          runtime: 'larp-amd',
+          title: 'Uninstall LarpCity AMD Runtime?',
           installDir: preview.installDir,
           itemsToRemove: preview.itemsToRemove,
           preservedItems: preview.preservedItems
@@ -273,15 +372,23 @@ export const RuntimeManagerPanel: React.FC<RuntimeManagerPanelProps> = ({
         const res = await window.lightLauncher.darnerUninstall();
         await onRefresh(true);
         onNotify(
-          `Removed ${res.removed.length} Darner item(s). Game files, saves, and LarpCity were preserved.`,
+          `Removed ${res.removed.length} Darner item(s). Game files, saves, and other runtimes were preserved.`,
           'success',
           'Darner Uninstalled'
+        );
+      } else if (rt === 'larp-amd') {
+        const res = await window.lightLauncher.larpAmdUninstall();
+        await onRefresh(true);
+        onNotify(
+          `Removed ${res.removed.length} LarpCity AMD item(s). Game files, saves, and other runtimes were preserved.`,
+          'success',
+          'LarpCity AMD Uninstalled'
         );
       } else {
         const res = await window.lightLauncher.larpUninstall();
         await onRefresh(true);
         onNotify(
-          `Removed ${res.removed.length} LarpCity item(s). Game files, saves, and Darner were preserved.`,
+          `Removed ${res.removed.length} LarpCity item(s). Game files, saves, and other runtimes were preserved.`,
           'success',
           'LarpCity Uninstalled'
         );
@@ -291,6 +398,7 @@ export const RuntimeManagerPanel: React.FC<RuntimeManagerPanelProps> = ({
 
   const darner = inspection?.darner;
   const larp = inspection?.larp;
+  const larpAmd = inspection?.larpAmd;
 
   if (typeof document === 'undefined') return null;
 
@@ -408,7 +516,7 @@ export const RuntimeManagerPanel: React.FC<RuntimeManagerPanelProps> = ({
                       <span className="rt-meta-v">{larp?.installedVersion || (larp?.installed ? 'Detected' : 'Not installed')}</span>
                     </div>
                     <div>
-                      <span className="rt-meta-k">Latest Compatible</span>
+                      <span className="rt-meta-k">Latest Stable</span>
                       <span className="rt-meta-v" style={{ color: '#c4b5fd' }}>
                         {larp?.latestVersion || 'Upstream check needed'}
                       </span>
@@ -448,6 +556,33 @@ export const RuntimeManagerPanel: React.FC<RuntimeManagerPanelProps> = ({
                     </div>
                   )}
 
+                  <div className="rt-ver-row">
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <span className="rt-meta-k" style={{ marginBottom: 4, display: 'block' }}>
+                        Version to Install (Default: Latest Stable — Never Pre-Release)
+                      </span>
+                      <CustomSelect
+                        value={selectedLarpVer}
+                        onChange={setSelectedLarpVer}
+                        options={buildVersionSelectOptions(larp?.availableReleases || [], larp?.latestVersion || null)}
+                        ariaLabel="Select LarpCity version"
+                        disabled={!!busyAction}
+                      />
+                    </div>
+                    {selectedLarpVer !== '__latest_stable__' && (
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        style={{ alignSelf: 'flex-end', whiteSpace: 'nowrap' }}
+                        disabled={!!busyAction}
+                        onClick={() => handleLarpInstall('install', selectedLarpVer)}
+                      >
+                        {busyAction?.startsWith('larp-') ? <Loader2 size={13} className="spin" /> : <Download size={13} />}
+                        Install {selectedLarpVer}
+                      </button>
+                    )}
+                  </div>
+
                   <div className="rt-btn-row">
                     {activeRuntime !== 'larpcity' && (
                       <button
@@ -468,14 +603,14 @@ export const RuntimeManagerPanel: React.FC<RuntimeManagerPanelProps> = ({
                         onClick={() => handleLarpInstall(larp?.installed ? 'repair' : 'install')}
                       >
                         {busyAction?.startsWith('larp-') ? <Loader2 size={13} className="spin" /> : <Download size={13} />}
-                        {larp?.installed ? 'Repair from GitHub' : 'Install from GitHub'}
+                        {larp?.installed ? 'Repair from GitHub' : 'Install Latest Stable'}
                       </button>
                     ) : larp.updateAvailable ? (
                       <button
                         type="button"
                         className="btn btn-primary"
                         disabled={!!busyAction}
-                        onClick={() => handleLarpInstall('update')}
+                        onClick={() => handleLarpInstall('update', larp.latestVersion || undefined)}
                       >
                         {busyAction === 'larp-update' ? <Loader2 size={13} className="spin" /> : <Download size={13} />}
                         Update to {larp.latestVersion}
@@ -561,6 +696,196 @@ export const RuntimeManagerPanel: React.FC<RuntimeManagerPanelProps> = ({
                   </div>
                 </section>
 
+                {/* LARPCITY AMD SECTION */}
+                <section className={`rt-card ${activeRuntime === 'larp-amd' ? 'active' : ''}`}>
+                  <div className="rt-card-head">
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 11 }}>
+                      <LarpAmdIcon size={34} />
+                      <div>
+                        <div style={{ fontSize: 15, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 8 }}>
+                          <span>LarpCity AMD</span>
+                          {activeRuntime === 'larp-amd' && <span className="pill ok">Active</span>}
+                        </div>
+                        <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>github.com/iceboerg00/larp-amd</div>
+                      </div>
+                    </div>
+                    <span
+                      className={`pill ${
+                        larpAmd?.updateAvailable
+                          ? 'warn'
+                          : larpAmd?.valid
+                            ? 'ok'
+                            : larpAmd?.installed
+                              ? 'warn'
+                              : ''
+                      }`}
+                    >
+                      {larpAmd?.updateAvailable
+                        ? 'Update Available'
+                        : larpAmd?.valid
+                          ? larpAmd.detectedExternally
+                            ? 'Detected (External)'
+                            : 'Installed'
+                          : larpAmd?.installed
+                            ? 'Incomplete'
+                            : 'Not Installed'}
+                    </span>
+                  </div>
+
+                  <div className="rt-meta-grid">
+                    <div>
+                      <span className="rt-meta-k">Installed Version</span>
+                      <span className="rt-meta-v">{larpAmd?.installedVersion || (larpAmd?.installed ? 'Detected' : 'Not installed')}</span>
+                    </div>
+                    <div>
+                      <span className="rt-meta-k">Latest Stable</span>
+                      <span className="rt-meta-v" style={{ color: '#fda4af' }}>
+                        {larpAmd?.latestVersion || 'Upstream check needed'}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="rt-meta-k">Target Hardware</span>
+                      <span className="rt-meta-v">
+                        AMD-Optimized · {larpAmd?.plan.resolvable ? `${larpAmd.plan.steps.length} pkg` : 'GitHub Releases'}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="rt-meta-k">Install Directory</span>
+                      <span className="rt-meta-v rt-path" title={larpAmd?.installDir || 'Not configured'}>
+                        {larpAmd?.installDir || 'Not configured'}
+                      </span>
+                    </div>
+                  </div>
+
+                  {larpAmd && larpAmd.missingFiles.length > 0 && (
+                    <div className="rt-notice warn">
+                      <AlertTriangle size={14} />
+                      <span>Missing files: {larpAmd.missingFiles.join(', ')}</span>
+                    </div>
+                  )}
+
+                  {larpAmd?.fetchError && (
+                    <div className="rt-notice info">
+                      <AlertTriangle size={14} />
+                      <span>{larpAmd.fetchError}</span>
+                    </div>
+                  )}
+
+                  <div className="rt-ver-row">
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <span className="rt-meta-k" style={{ marginBottom: 4, display: 'block' }}>
+                        Version to Install (Default: Latest Stable — Never Pre-Release)
+                      </span>
+                      <CustomSelect
+                        value={selectedLarpAmdVer}
+                        onChange={setSelectedLarpAmdVer}
+                        options={buildVersionSelectOptions(larpAmd?.availableReleases || [], larpAmd?.latestVersion || null)}
+                        ariaLabel="Select LarpCity AMD version"
+                        disabled={!!busyAction}
+                      />
+                    </div>
+                    {selectedLarpAmdVer !== '__latest_stable__' && (
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        style={{ alignSelf: 'flex-end', whiteSpace: 'nowrap' }}
+                        disabled={!!busyAction}
+                        onClick={() => handleLarpAmdInstall('install', selectedLarpAmdVer)}
+                      >
+                        {busyAction?.startsWith('larp-amd-') ? <Loader2 size={13} className="spin" /> : <Download size={13} />}
+                        Install {selectedLarpAmdVer}
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="rt-btn-row">
+                    {activeRuntime !== 'larp-amd' && (
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        disabled={!!busyAction}
+                        onClick={() => onSelectRuntime('larp-amd')}
+                      >
+                        <Play size={13} /> Switch to LarpCity AMD
+                      </button>
+                    )}
+
+                    {!larpAmd?.valid ? (
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        disabled={!!busyAction}
+                        onClick={() => handleLarpAmdInstall(larpAmd?.installed ? 'repair' : 'install')}
+                      >
+                        {busyAction?.startsWith('larp-amd-') ? <Loader2 size={13} className="spin" /> : <Download size={13} />}
+                        {larpAmd?.installed ? 'Repair from GitHub' : 'Install Latest Stable'}
+                      </button>
+                    ) : larpAmd.updateAvailable ? (
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        disabled={!!busyAction}
+                        onClick={() => handleLarpAmdInstall('update', larpAmd.latestVersion || undefined)}
+                      >
+                        {busyAction === 'larp-amd-update' ? <Loader2 size={13} className="spin" /> : <Download size={13} />}
+                        Update to {larpAmd.latestVersion}
+                      </button>
+                    ) : null}
+
+                    {larpAmd?.installed && (
+                      <button
+                        type="button"
+                        className="btn"
+                        disabled={!!busyAction}
+                        onClick={() => handleLarpAmdInstall('repair')}
+                        title="Download and reinstall the latest verified LarpCity AMD build from github.com/iceboerg00/larp-amd"
+                      >
+                        {busyAction === 'larp-amd-repair' ? <Loader2 size={13} className="spin" /> : <Wrench size={13} />}
+                        Repair / Reinstall
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      className="btn"
+                      disabled={!larpAmd?.installDir}
+                      onClick={() => larpAmd?.installDir && window.lightLauncher.openPath(larpAmd.installDir)}
+                    >
+                      <FolderOpen size={13} /> Folder
+                    </button>
+
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={() =>
+                        setNotesModal({
+                          title: 'LarpCity AMD Release Notes',
+                          version: larpAmd?.latestVersion || larpAmd?.installedVersion || 'Upstream',
+                          body:
+                            larpAmd?.plan.releaseNotes ||
+                            (larpAmd?.availableReleases?.length
+                              ? `Recent upstream releases:\n${larpAmd.availableReleases.map((t) => `• ${t.tagName}${t.prerelease ? ' (Pre-Release)' : ''}`).join('\n')}`
+                              : 'No release notes published on GitHub for the latest tag.'),
+                          url: larpAmd?.plan.htmlUrl || 'https://github.com/iceboerg00/larp-amd/releases'
+                        })
+                      }
+                    >
+                      <FileText size={13} /> Notes
+                    </button>
+
+                    {larpAmd?.installed && (
+                      <button
+                        type="button"
+                        className="btn btn-danger"
+                        disabled={!!busyAction || larpAmd.running}
+                        onClick={() => openUninstallPreview('larp-amd')}
+                      >
+                        <Trash2 size={13} /> Uninstall
+                      </button>
+                    )}
+                  </div>
+                </section>
+
                 {/* DARNER SECTION */}
                 <section className={`rt-card ${activeRuntime === 'darner' ? 'active' : ''}`}>
                   <div className="rt-card-head">
@@ -605,7 +930,7 @@ export const RuntimeManagerPanel: React.FC<RuntimeManagerPanelProps> = ({
                       </span>
                     </div>
                     <div>
-                      <span className="rt-meta-k">Latest Compatible</span>
+                      <span className="rt-meta-k">Latest Stable</span>
                       <span className="rt-meta-v" style={{ color: '#7dd3fc' }}>
                         {darner?.latestRelease?.tagName || 'Offline / unavailable'}
                       </span>
@@ -645,6 +970,36 @@ export const RuntimeManagerPanel: React.FC<RuntimeManagerPanelProps> = ({
                     </div>
                   )}
 
+                  <div className="rt-ver-row">
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <span className="rt-meta-k" style={{ marginBottom: 4, display: 'block' }}>
+                        Version to Install (Default: Latest Stable — Never Pre-Release)
+                      </span>
+                      <CustomSelect
+                        value={selectedDarnerVer}
+                        onChange={setSelectedDarnerVer}
+                        options={buildVersionSelectOptions(
+                          darner?.availableReleases || [],
+                          darner?.latestRelease?.tagName || null
+                        )}
+                        ariaLabel="Select Darner version"
+                        disabled={!!busyAction}
+                      />
+                    </div>
+                    {selectedDarnerVer !== '__latest_stable__' && (
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        style={{ alignSelf: 'flex-end', whiteSpace: 'nowrap' }}
+                        disabled={!!busyAction}
+                        onClick={() => handleDarnerInstall('install', selectedDarnerVer)}
+                      >
+                        {busyAction?.startsWith('darner-') ? <Loader2 size={13} className="spin" /> : <Download size={13} />}
+                        Install {selectedDarnerVer}
+                      </button>
+                    )}
+                  </div>
+
                   <div className="rt-btn-row">
                     {activeRuntime !== 'darner' && (
                       <button
@@ -665,14 +1020,14 @@ export const RuntimeManagerPanel: React.FC<RuntimeManagerPanelProps> = ({
                         onClick={() => handleDarnerInstall('install')}
                       >
                         {busyAction === 'darner-install' ? <Loader2 size={13} className="spin" /> : <Download size={13} />}
-                        Install Darner
+                        Install Latest Stable
                       </button>
                     ) : darner.updateAvailable ? (
                       <button
                         type="button"
                         className="btn btn-primary"
                         disabled={!!busyAction}
-                        onClick={() => handleDarnerInstall('update')}
+                        onClick={() => handleDarnerInstall('update', darner.latestRelease?.tagName)}
                       >
                         {busyAction === 'darner-update' ? <Loader2 size={13} className="spin" /> : <Download size={13} />}
                         Update to {darner.latestRelease?.tagName}

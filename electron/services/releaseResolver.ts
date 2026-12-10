@@ -6,7 +6,8 @@ import {
   InstallPlan,
   InstallStep,
   PackageKind,
-  ReleaseChannel
+  ReleaseChannel,
+  RuntimeReleaseOption
 } from './types';
 
 const GITHUB_API_BASE = 'https://api.github.com';
@@ -57,10 +58,27 @@ export function detectAssetGpuVendor(
   releaseName = '',
   releaseTag = ''
 ): GpuVendor | 'any' {
-  const combined = `${name} ${releaseName} ${releaseTag}`.toLowerCase();
-  if (/\bamd\b|radeon|-amd-/.test(combined)) return 'amd';
-  if (/\bintel\b|\barc\b|-arc-/.test(combined)) return 'intel';
-  if (/nvidia|nv-/.test(combined)) return 'nvidia';
+  const assetLower = name.toLowerCase();
+  if (/\bamd\b|radeon|-amd[_.-]|_amd\b/.test(assetLower)) return 'amd';
+  if (/\bintel\b|\barc\b|-arc[_.-]|_arc\b/.test(assetLower)) return 'intel';
+  if (/nvidia|\bnv[-_]/.test(assetLower)) return 'nvidia';
+
+  const tagLower = releaseTag.toLowerCase();
+  if (/\bamd\b|radeon|-amd\b/.test(tagLower)) return 'amd';
+  if (/\bintel\b|\barc\b|-arc\b/.test(tagLower)) return 'intel';
+  if (/nvidia|\bnv-/.test(tagLower)) return 'nvidia';
+
+  // Only inspect release title if it targets a single vendor (ignore multi-platform titles like "NVIDIA, AMD and Linux")
+  const titleLower = releaseName.toLowerCase();
+  const hasAmd = /\bamd\b|radeon/.test(titleLower);
+  const hasIntel = /\bintel\b|\barc\b/.test(titleLower);
+  const hasNvidia = /nvidia/.test(titleLower);
+  const vendorCount = (hasAmd ? 1 : 0) + (hasIntel ? 1 : 0) + (hasNvidia ? 1 : 0);
+  if (vendorCount === 1) {
+    if (hasAmd) return 'amd';
+    if (hasIntel) return 'intel';
+    if (hasNvidia) return 'nvidia';
+  }
   return 'any';
 }
 
@@ -149,13 +167,13 @@ export function classifyReleases(releases: GitHubRelease[]): ClassifiedAsset[] {
   for (const rel of releases) {
     if (rel.draft) continue;
     const tagLower = (rel.tag_name || '').toLowerCase();
-    const titleLower = (rel.name || '').toLowerCase();
+    // Skip Linux/macOS-only tags (e.g. v1.3.1-linux-rc.3), but NEVER skip multi-platform releases
+    // like "LarpCity v1.3.0 - NVIDIA, AMD and Linux" that contain Windows ZIP assets!
     if (
       tagLower.includes('linux') ||
+      tagLower.includes('proton') ||
       tagLower.includes('macos') ||
-      titleLower.includes('linux') ||
-      titleLower.includes('proton') ||
-      titleLower.includes('macos')
+      tagLower.includes('darwin')
     ) {
       continue;
     }
@@ -185,6 +203,63 @@ export function classifyReleases(releases: GitHubRelease[]): ClassifiedAsset[] {
     }
   }
   return results;
+}
+
+export function buildReleaseCatalog(
+  releases: GitHubRelease[],
+  gpuVendor: GpuVendor | 'any' = 'any'
+): RuntimeReleaseOption[] {
+  const classified = classifyReleases(releases);
+  const matching =
+    gpuVendor === 'any'
+      ? classified
+      : classified.filter((item) => gpuMatches(item.gpuVendor, gpuVendor));
+
+  // Group by releaseTag, preferring FULL zip asset per tag
+  const byTag = new Map<string, ClassifiedAsset>();
+  for (const item of matching) {
+    const key = item.releaseTag.toLowerCase();
+    const existing = byTag.get(key);
+    if (!existing || (existing.kind !== 'full' && item.kind === 'full')) {
+      byTag.set(key, item);
+    }
+  }
+
+  const unique = Array.from(byTag.values()).sort((a, b) => {
+    const ta = a.publishedAt ? Date.parse(a.publishedAt) : 0;
+    const tb = b.publishedAt ? Date.parse(b.publishedAt) : 0;
+    if (ta && tb && Math.abs(tb - ta) > 60_000) return tb - ta;
+    return compareVersions(b.releaseTag, a.releaseTag);
+  });
+
+  const latestStableTag = unique.find((r) => !r.prerelease)?.releaseTag.toLowerCase() || null;
+  const latestPreTag =
+    unique.find((r) => r.prerelease && !/-test\d*\b/i.test(r.releaseTag))?.releaseTag.toLowerCase() ||
+    unique.find((r) => r.prerelease)?.releaseTag.toLowerCase() ||
+    null;
+
+  const options: RuntimeReleaseOption[] = unique.map((item) => ({
+    tagName: item.releaseTag,
+    name: item.releaseName,
+    prerelease: item.prerelease,
+    isLatestStable: item.releaseTag.toLowerCase() === latestStableTag,
+    isLatestPrerelease: item.releaseTag.toLowerCase() === latestPreTag,
+    publishedAt: item.publishedAt,
+    htmlUrl: item.htmlUrl,
+    assetName: item.asset.name,
+    sizeBytes: item.asset.size,
+    body: item.releaseBody
+  }));
+
+  // Order: Latest Stable first, Latest Pre-Release second, then remaining newest-first
+  return options.sort((a, b) => {
+    if (a.isLatestStable !== b.isLatestStable) return a.isLatestStable ? -1 : 1;
+    if (a.isLatestPrerelease !== b.isLatestPrerelease) return a.isLatestPrerelease ? -1 : 1;
+    const ta = a.publishedAt ? Date.parse(a.publishedAt) : 0;
+    const tb = b.publishedAt ? Date.parse(b.publishedAt) : 0;
+    if (ta && tb && Math.abs(tb - ta) > 60_000) return tb - ta;
+    return compareVersions(b.tagName, a.tagName);
+  });
 }
 
 function gpuMatches(assetGpu: GpuVendor | 'any', targetGpu: GpuVendor): boolean {
@@ -230,7 +305,7 @@ export function resolveInstallPlan(
   }
 
   const allClassified = classifyReleases(releases);
-  let channelFiltered = allClassified.filter((item) => {
+  const channelFiltered = allClassified.filter((item) => {
     if (targetVersion && item.releaseTag.toLowerCase() === targetVersion.toLowerCase()) {
       return true;
     }
@@ -238,26 +313,9 @@ export function resolveInstallPlan(
     return true;
   });
 
-  // If stable channel has no matching GPU build yet, fall back transparently to latest non-test pre-release with warning
-  let gpuCompatible = channelFiltered.filter((item) => gpuMatches(item.gpuVendor, gpuVendor));
-  if (gpuCompatible.length === 0 && channel === 'stable' && !targetVersion) {
-    const nonTestPre = allClassified.filter(
-      (item) =>
-        gpuMatches(item.gpuVendor, gpuVendor) &&
-        !/-test\d*\b/i.test(item.releaseTag) &&
-        !/test build,\s*not a release/i.test(item.releaseBody || '')
-    );
-    const preCompatible =
-      nonTestPre.length > 0
-        ? nonTestPre
-        : allClassified.filter((item) => gpuMatches(item.gpuVendor, gpuVendor));
-    if (preCompatible.length > 0) {
-      gpuCompatible = preCompatible;
-      warnings.push(
-        `No stable ${gpuVendor.toUpperCase()} release was found; resolved latest compatible pre-release build from GitHub.`
-      );
-    }
-  }
+  // Strict stable default: only match non-prerelease builds on 'stable' channel.
+  // Pre-releases are NEVER selected automatically unless explicitly chosen via targetVersion or experimental channel.
+  const gpuCompatible = channelFiltered.filter((item) => gpuMatches(item.gpuVendor, gpuVendor));
 
   if (gpuCompatible.length === 0) {
     return {
@@ -276,9 +334,16 @@ export function resolveInstallPlan(
     };
   }
 
-  // Sort newest first by semantic version, preferring FULL over UPDATE over EXE within same tag
+  // Sort newest first (handle mixed calendar vs semver tag schemes like iceboerg00/larp-amd via publishedAt)
   const kindRank = (k: PackageKind) => (k === 'full' ? 3 : k === 'update' ? 2 : 1);
   const sorted = [...gpuCompatible].sort((a, b) => {
+    const majorA = Number((a.releaseTag.match(/\d+/) || ['0'])[0]);
+    const majorB = Number((b.releaseTag.match(/\d+/) || ['0'])[0]);
+    const mixedCalendarVsSemver = (majorA >= 2020 && majorB < 100) || (majorB >= 2020 && majorA < 100);
+    if (mixedCalendarVsSemver && a.publishedAt && b.publishedAt) {
+      const diff = Date.parse(b.publishedAt) - Date.parse(a.publishedAt);
+      if (Math.abs(diff) > 60_000) return diff;
+    }
     const cmp = compareVersions(b.releaseTag, a.releaseTag);
     if (cmp !== 0) return cmp;
     return kindRank(b.kind) - kindRank(a.kind);

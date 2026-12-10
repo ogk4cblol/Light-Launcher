@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.5.2] - 2026-12-09
+
+### Added
+- **First-Class `LarpCity AMD` Port Support (`github.com/iceboerg00/larp-amd`)**:
+  - Added **LarpCity AMD** alongside **LarpCity** and **Darner** in both the `PLAY` page Runtime selector and the **Runtime Manager** modal.
+  - Supports one-click Install, Update, Repair/Reinstall, Launch (`PLAY (LARP-AMD)`), Folder shortcut, Release Notes, and safe Uninstall that preserves game files, saves, and other runtimes.
+  - Handles mixed calendar and semantic tags on `iceboerg00/larp-amd` (e.g. `amd-4.6.1` over `v2026.12.06-amd-4.5.1`).
+- **Strict Latest-Stable Auto-Updates + Per-Port Version Selector (All Ports)**:
+  - Automatic updates and default installs for **LarpCity**, **LarpCity AMD**, and **Darner** now **always target the Latest Stable release** and **never** pull Pre-Releases / Experimental builds automatically (e.g. `v1.3.0` on LarpCity, `amd-4.6.1` on LarpCity AMD).
+  - Added a **Version Selector** dropdown on every runtime card in **Runtime Manager** letting you explicitly pick **Latest Stable (Recommended)**, **Latest Pre-Release** (e.g. `v1.3.1-rc.3` or `v2026.12.06-amd-4.3-test1`), or **any previous release** and install it on demand.
+
+### Fixed
+- **Multi-Platform Release Classification (`v1.3.0`)**: Fixed `classifyReleases()` and `detectAssetGpuVendor()` so multi-platform releases like `LarpCity v1.3.0 - NVIDIA, AMD and Linux` are never skipped or misclassified by vendor title, cleanly selecting the exact Windows NVIDIA or AMD ZIP asset.
+
 ## [1.5.1] - 2026-12-09
 
 ### Added
