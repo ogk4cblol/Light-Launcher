@@ -1,0 +1,37 @@
+appId: io.github.lightlauncher.app
+productName: Light Launcher
+copyright: Copyright © 2026 Light Launcher Contributors
+directories:
+  output: release
+  buildResources: assets
+files:
+  - dist/**/*
+  - dist-electron/**/*
+  - assets/icon.png
+  - assets/icon.ico
+  - package.json
+extraResources:
+  - from: vendor/save-garage
+    to: save-garage
+    filter:
+      - '**/*'
+      - '!**/__pycache__/**'
+      - '!**/*.pyc'
+win:
+  icon: assets/icon.ico
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Light Launcher
+  include: installer/installer.nsh
+portable:
+  artifactName: Light-Launcher-${version}-Windows-x64-Portable.exe

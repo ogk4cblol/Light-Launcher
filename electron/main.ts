@@ -1,0 +1,823 @@
+import { app, BrowserWindow, dialog, ipcMain, session, shell } from 'electron';
+import fs from 'fs';
+import path from 'path';
+import { execFile } from 'child_process';
+import { ConfigManager, readLarpOptionsIni, writeLarpGameDirTxt, writeLarpOptionsIni } from './services/config';
+import { detectHardware } from './services/hardware';
+import { autoDetectDirectories, validateGameDirectory } from './services/gameValidator';
+import { fetchGitHubReleases, resolveInstallPlan } from './services/releaseResolver';
+import { DownloadManager } from './services/downloadManager';
+import { LarpManager, validateLarpInstallation } from './services/larpManager';
+import {
+  createSaveBackup,
+  deleteSaveContainer,
+  importExternalSaves,
+  listSaveBackups,
+  renameSaveBackup,
+  resolveActiveSaveRoot,
+  restoreSaveBackup,
+  scanRealSaves
+} from './services/saveManager';
+import { MenyooManager } from './services/menyooManager';
+import { SaveGarageManager } from './services/saveGarageManager';
+import { LauncherUpdater } from './services/launcherUpdater';
+import { DiagnosticsService } from './services/diagnostics';
+import { HardwareInfo, LauncherSettings, LauncherStateSnapshot } from './services/types';
+
+let mainWindow: BrowserWindow | null = null;
+let configManager: ConfigManager;
+let diagnostics: DiagnosticsService;
+let downloadManager: DownloadManager;
+let larpManager: LarpManager;
+let menyooManager: MenyooManager;
+let saveGarageManager: SaveGarageManager;
+let launcherUpdater: LauncherUpdater;
+let cachedHardware: HardwareInfo | null = null;
+let saveWatcher: fs.FSWatcher | null = null;
+
+function notifyStateChanged(): void {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('event:state-changed');
+  }
+}
+
+function setupSaveWatcher(larpDir: string, customSaveDir?: string): void {
+  if (saveWatcher) {
+    saveWatcher.close();
+    saveWatcher = null;
+  }
+  const saveRoot = resolveActiveSaveRoot(larpDir, customSaveDir);
+  if (!saveRoot || !fs.existsSync(saveRoot)) return;
+  let timer: NodeJS.Timeout | null = null;
+  try {
+    saveWatcher = fs.watch(saveRoot, { recursive: true }, () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => notifyStateChanged(), 800);
+    });
+  } catch {
+    // ignore watcher failures on unsupported filesystems
+  }
+}
+
+async function getHardware(): Promise<HardwareInfo> {
+  if (!cachedHardware) {
+    const s = configManager.getSettings();
+    cachedHardware = await detectHardware(s.larpDir || s.gameDir || 'C:\\');
+  }
+  return cachedHardware;
+}
+
+async function buildStateSnapshot(): Promise<LauncherStateSnapshot> {
+  const settings = configManager.getSettings();
+  const hardware = await getHardware();
+  const gameValidation = validateGameDirectory(settings.gameDir);
+  const runtimeCheck = validateLarpInstallation(settings.larpDir);
+  const menyoo = menyooManager.getStatus(settings.larpDir);
+
+  return {
+    appVersion: app.getVersion(),
+    settings,
+    hardware,
+    gameValidation,
+    runtimeValid: runtimeCheck.valid,
+    runtimeVersion: runtimeCheck.version,
+    runtimeMissingFiles: runtimeCheck.missingFiles,
+    gameRunning: larpManager.isGameRunning(),
+    gameLaunching: larpManager.isLaunching(),
+    playtime: configManager.getPlaytime(),
+    menyoo,
+    activeDownloads: downloadManager.getTasks()
+  };
+}
+
+function createWindow(): void {
+  const settings = configManager.getSettings();
+  const bounds = settings.windowBounds;
+
+  mainWindow = new BrowserWindow({
+    width: Math.max(bounds.width || 1280, 960),
+    height: Math.max(bounds.height || 800, 640),
+    x: bounds.x,
+    y: bounds.y,
+    minWidth: 960,
+    minHeight: 640,
+    frame: false,
+    backgroundColor: '#050507',
+    icon: path.join(__dirname, '..', 'assets', 'icon.ico'),
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true
+    }
+  });
+
+  if (bounds.maximized) {
+    mainWindow.maximize();
+  }
+
+  const saveBounds = () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    if (!configManager.getSettings().rememberWindowSize) return;
+    const isMax = mainWindow.isMaximized();
+    const b = mainWindow.getNormalBounds();
+    configManager.updateSettings({
+      windowBounds: { x: b.x, y: b.y, width: b.width, height: b.height, maximized: isMax }
+    });
+  };
+  mainWindow.on('resized', saveBounds);
+  mainWindow.on('moved', saveBounds);
+  mainWindow.on('maximize', () => {
+    saveBounds();
+    mainWindow?.webContents.send('event:window-maximized', true);
+  });
+  mainWindow.on('unmaximize', () => {
+    saveBounds();
+    mainWindow?.webContents.send('event:window-maximized', false);
+  });
+
+  const isDev = !app.isPackaged && process.env.VITE_DEV_SERVER_URL;
+  if (isDev) {
+    mainWindow.loadURL(process.env.VITE_DEV_SERVER_URL!);
+  } else {
+    mainWindow.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
+  }
+}
+
+function registerIpcHandlers(): void {
+  ipcMain.handle('window:minimize', () => mainWindow?.minimize());
+  ipcMain.handle('window:maximize', () => {
+    if (!mainWindow) return;
+    if (mainWindow.isMaximized()) mainWindow.unmaximize();
+    else mainWindow.maximize();
+  });
+  ipcMain.handle('window:close', () => mainWindow?.close());
+
+  ipcMain.handle('app:get-state', () => buildStateSnapshot());
+  ipcMain.handle('app:detect-dirs', () => autoDetectDirectories());
+
+  ipcMain.handle('settings:update', async (_e, patch: Partial<LauncherSettings>) => {
+    const prev = configManager.getSettings();
+    const updated = configManager.updateSettings(patch);
+
+    // Sync LarpCity options.ini / game-dir.txt when relevant settings change
+    if (updated.larpDir && fs.existsSync(updated.larpDir)) {
+      if (patch.frameRate || patch.streamBudget) {
+        writeLarpOptionsIni(updated.larpDir, updated.frameRate, updated.streamBudget);
+      }
+      if (patch.gameDir) {
+        writeLarpGameDirTxt(updated.larpDir, updated.gameDir);
+      }
+      if (patch.larpDir && patch.larpDir !== prev.larpDir) {
+        const ini = readLarpOptionsIni(updated.larpDir);
+        configManager.updateSettings({ frameRate: ini.frameRate, streamBudget: ini.streamBudget });
+        setupSaveWatcher(updated.larpDir, updated.customSaveDir);
+      }
+    }
+
+    if (typeof patch.launchOnStartup === 'boolean' && app.isPackaged) {
+      app.setLoginItemSettings({ openAtLogin: patch.launchOnStartup });
+    }
+
+    notifyStateChanged();
+    return configManager.getSettings();
+  });
+
+  ipcMain.handle('settings:reset', () => {
+    const reset = configManager.resetSettings();
+    notifyStateChanged();
+    return reset;
+  });
+
+  ipcMain.handle('dialog:pick-folder', async (_e, title?: string) => {
+    if (!mainWindow) return null;
+    const res = await dialog.showOpenDialog(mainWindow, {
+      title: title || 'Select Folder',
+      properties: ['openDirectory']
+    });
+    return res.canceled ? null : res.filePaths[0];
+  });
+
+  ipcMain.handle('dialog:pick-files', async (_e, title?: string, extensions?: string[]) => {
+    if (!mainWindow) return [];
+    const res = await dialog.showOpenDialog(mainWindow, {
+      title: title || 'Select Files',
+      properties: ['openFile', 'multiSelections'],
+      filters: extensions ? [{ name: 'Archives', extensions }] : undefined
+    });
+    return res.canceled ? [] : res.filePaths;
+  });
+
+  ipcMain.handle('shell:open-path', async (_e, target: string) => {
+    if (!target || !fs.existsSync(target)) {
+      throw new Error(`Path does not exist: ${target || '(not configured)'}`);
+    }
+    await shell.openPath(target);
+  });
+
+  ipcMain.handle('shell:open-external', async (_e, url: string) => {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      throw new Error('Only HTTP/HTTPS URLs can be opened externally.');
+    }
+    await shell.openExternal(url);
+  });
+
+  ipcMain.handle('fs:read-image-data-url', async (_e, filePath: string) => {
+    if (!filePath || !fs.existsSync(filePath)) return null;
+    const ext = path.extname(filePath).toLowerCase();
+    if (!['.png', '.jpg', '.jpeg', '.webp'].includes(ext)) return null;
+    const mime = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
+    const b64 = fs.readFileSync(filePath).toString('base64');
+    return `data:${mime};base64,${b64}`;
+  });
+
+  // Game Launch & Stop
+  ipcMain.handle('game:launch', async (_e, withoutMods?: boolean) => {
+    const settings = configManager.getSettings();
+    const hardware = await getHardware();
+    larpManager.launchGame({
+      settings,
+      gpuName: hardware.primaryGpu.name,
+      withoutMods: Boolean(withoutMods),
+      onLog: (line, level) => diagnostics.log('game', line, level || 'info'),
+      onStarted: () => {
+        configManager.startPlaySession();
+        if (settings.minimizeOnPlay) mainWindow?.minimize();
+        notifyStateChanged();
+      },
+      onExited: async (code, crashReport) => {
+        const runtimeCheck = validateLarpInstallation(settings.larpDir);
+        configManager.endPlaySession(settings.consolePreset, runtimeCheck.version || 'unknown', code);
+        if (crashReport) {
+          diagnostics.recordCrash(crashReport);
+          diagnostics.log('runtime', `Game exited with code ${code}. Crash report saved.`, 'error');
+        } else {
+          diagnostics.log('game', 'GTA VI exited cleanly.', 'info');
+          if (settings.autoBackupAfterExit && settings.larpDir) {
+            try {
+              await createSaveBackup({
+                larpDir: settings.larpDir,
+                customSaveDir: settings.customSaveDir,
+                backupDir: settings.backupDir,
+                reason: 'post-exit-auto',
+                runtimeVersion: runtimeCheck.version || 'unknown',
+                consolePreset: settings.consolePreset,
+                retentionCount: settings.backupRetentionCount
+              });
+              diagnostics.log('save', 'Automatic post-exit save backup completed.', 'info');
+            } catch {
+              // ignore if no saves exist yet
+            }
+          }
+        }
+        notifyStateChanged();
+      }
+    });
+    notifyStateChanged();
+  });
+
+  ipcMain.handle('game:stop', () => {
+    larpManager.stopGame();
+    diagnostics.log('game', 'User requested game termination.', 'warn');
+    notifyStateChanged();
+  });
+
+  // Runtime Verification, Updates & Version Management
+  ipcMain.handle('runtime:verify', () => {
+    const s = configManager.getSettings();
+    const game = validateGameDirectory(s.gameDir);
+    const runtime = validateLarpInstallation(s.larpDir);
+    diagnostics.log(
+      'runtime',
+      `Verification: Game=${game.valid ? 'OK' : 'MISSING'}, Runtime=${runtime.valid ? runtime.version || 'OK' : 'MISSING'}`,
+      game.valid && runtime.valid ? 'info' : 'warn'
+    );
+    return { game, runtime };
+  });
+
+  ipcMain.handle('runtime:check-updates', async () => {
+    const s = configManager.getSettings();
+    const hw = await getHardware();
+    const gpuVendor = s.preferredGpuVendor === 'auto' ? hw.recommendedGpuBuild : s.preferredGpuVendor;
+    const runtimeCheck = validateLarpInstallation(s.larpDir);
+
+    diagnostics.log('update', `Checking GitHub releases for ${s.larpRepoSlug}...`);
+    const fetched = await fetchGitHubReleases(s.larpRepoSlug);
+    if (fetched.error) {
+      diagnostics.log('update', fetched.error, 'warn');
+      return { error: fetched.error, rateLimited: fetched.rateLimited, plan: null, releases: [] };
+    }
+
+    const plan = resolveInstallPlan(fetched.releases, {
+      gpuVendor,
+      channel: s.releaseChannel,
+      installedBaseVersion: runtimeCheck.manifest?.baseVersion || runtimeCheck.version,
+      installedGpuVendor: runtimeCheck.gpuVendor === 'unknown' ? null : runtimeCheck.gpuVendor
+    });
+
+    return { error: null, rateLimited: false, plan, releases: fetched.releases };
+  });
+
+  ipcMain.handle('runtime:install-plan', async (_e, targetVersion?: string) => {
+    const s = configManager.getSettings();
+    const hw = await getHardware();
+    const gpuVendor = s.preferredGpuVendor === 'auto' ? hw.recommendedGpuBuild : s.preferredGpuVendor;
+    const fetched = await fetchGitHubReleases(s.larpRepoSlug);
+    if (fetched.error) throw new Error(fetched.error);
+
+    const runtimeCheck = validateLarpInstallation(s.larpDir);
+    const plan = resolveInstallPlan(fetched.releases, {
+      gpuVendor,
+      channel: s.releaseChannel,
+      targetVersion,
+      installedBaseVersion: runtimeCheck.manifest?.baseVersion || runtimeCheck.version,
+      installedGpuVendor: runtimeCheck.gpuVendor === 'unknown' ? null : runtimeCheck.gpuVendor
+    });
+
+    if (!plan.resolvable) {
+      throw new Error(plan.errorReason || 'Could not resolve compatible LarpCity installation chain.');
+    }
+
+    if (s.autoBackupBeforeUpdate && s.larpDir) {
+      try {
+        await createSaveBackup({
+          larpDir: s.larpDir,
+          customSaveDir: s.customSaveDir,
+          backupDir: s.backupDir,
+          reason: 'pre-update',
+          runtimeVersion: runtimeCheck.version || 'unknown',
+          consolePreset: s.consolePreset,
+          retentionCount: s.backupRetentionCount
+        });
+      } catch {
+        // ignore if no saves yet
+      }
+    }
+
+    const targetDir = s.larpDir || path.join(s.versionsRootDir, plan.targetVersion);
+    const manifest = await larpManager.executeInstallPlan({
+      plan,
+      targetDir,
+      downloadCacheDir: s.downloadCacheDir,
+      downloadManager,
+      onLog: (msg, level) => diagnostics.log('install', msg, level || 'info')
+    });
+
+    if (!s.larpDir) {
+      configManager.updateSettings({ larpDir: targetDir });
+    }
+    notifyStateChanged();
+    return manifest;
+  });
+
+  ipcMain.handle('runtime:install-local-zips', async (_e, zipPaths: string[]) => {
+    const s = configManager.getSettings();
+    const targetDir = s.larpDir || path.join(s.versionsRootDir, 'local-larp');
+    const manifest = await larpManager.installFromLocalZips({
+      zipPaths,
+      targetDir,
+      onLog: (msg, level) => diagnostics.log('install', msg, level || 'info')
+    });
+    if (!s.larpDir) {
+      configManager.updateSettings({ larpDir: targetDir });
+    }
+    notifyStateChanged();
+    return manifest;
+  });
+
+  ipcMain.handle('runtime:list-versions', () => {
+    const s = configManager.getSettings();
+    return larpManager.listInstalledVersions(s.versionsRootDir, s.larpDir);
+  });
+
+  ipcMain.handle('runtime:switch-version', (_e, dir: string) => {
+    configManager.updateSettings({ larpDir: dir });
+    setupSaveWatcher(dir, configManager.getSettings().customSaveDir);
+    diagnostics.log('runtime', `Switched active LarpCity runtime to ${dir}`);
+    notifyStateChanged();
+  });
+
+  ipcMain.handle('runtime:remove-version', (_e, dir: string) => {
+    const s = configManager.getSettings();
+    if (path.resolve(dir).toLowerCase() === path.resolve(s.larpDir || '').toLowerCase()) {
+      throw new Error('Cannot remove the currently active LarpCity version. Switch to another version first.');
+    }
+    // Preserve saves: refuse if directory has saves unless user moves them
+    const savesPath = path.join(dir, 'data');
+    if (fs.existsSync(savesPath) && fs.readdirSync(savesPath).length > 0) {
+      throw new Error('This runtime folder contains save data in data\\. Back up or move saves before removing.');
+    }
+    fs.rmSync(dir, { recursive: true, force: true });
+    diagnostics.log('runtime', `Removed unused runtime directory: ${dir}`);
+    notifyStateChanged();
+  });
+
+  ipcMain.handle('runtime:clear-shader-cache', () => {
+    const s = configManager.getSettings();
+    if (!s.larpDir) return;
+    const cacheDir = path.join(s.larpDir, 'cache');
+    if (fs.existsSync(cacheDir)) {
+      fs.rmSync(cacheDir, { recursive: true, force: true });
+      fs.mkdirSync(cacheDir, { recursive: true });
+      diagnostics.log('runtime', 'Cleared LarpCity shader cache.');
+    }
+  });
+
+  ipcMain.handle('runtime:clear-download-cache', () => {
+    const s = configManager.getSettings();
+    if (fs.existsSync(s.downloadCacheDir)) {
+      fs.rmSync(s.downloadCacheDir, { recursive: true, force: true });
+      fs.mkdirSync(s.downloadCacheDir, { recursive: true });
+      diagnostics.log('download', 'Cleared download cache.');
+    }
+  });
+
+  ipcMain.handle('runtime:nv-heap-fix', () => {
+    const s = configManager.getSettings();
+    const exe = path.join(s.larpDir, 'bin', 'larp.exe');
+    if (!fs.existsSync(exe)) throw new Error('larp.exe not found.');
+    return new Promise((resolve, reject) => {
+      execFile(
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-Command',
+          `Start-Process -FilePath '${exe.replace(/'/g, "''")}' -ArgumentList 'nv-profile','--mb','2048' -Verb RunAs -Wait`
+        ],
+        (err) => {
+          if (err) reject(err);
+          else {
+            diagnostics.log('runtime', 'Applied NVIDIA shader heap profile (2048 MB).');
+            resolve(true);
+          }
+        }
+      );
+    });
+  });
+
+  // Downloads
+  ipcMain.handle('downloads:pause', (_e, id: string) => downloadManager.pauseTask(id));
+  ipcMain.handle('downloads:resume', (_e, id: string) => downloadManager.resumeTask(id));
+  ipcMain.handle('downloads:cancel', (_e, id: string) => downloadManager.cancelTask(id));
+  ipcMain.handle('downloads:clear-completed', () => downloadManager.clearCompleted());
+
+  // Saves
+  ipcMain.handle('saves:list', () => {
+    const s = configManager.getSettings();
+    const { saveRoot, saves } = scanRealSaves(s.larpDir, s.customSaveDir);
+    const backups = listSaveBackups(s.backupDir);
+    return { saveRoot, saves, backups };
+  });
+
+  ipcMain.handle('saves:backup', async (_e, reason?: string, singleContainerPath?: string) => {
+    const s = configManager.getSettings();
+    const rt = validateLarpInstallation(s.larpDir);
+    const backup = await createSaveBackup({
+      larpDir: s.larpDir,
+      customSaveDir: s.customSaveDir,
+      backupDir: s.backupDir,
+      reason: reason || 'manual',
+      runtimeVersion: rt.version || 'unknown',
+      consolePreset: s.consolePreset,
+      retentionCount: s.backupRetentionCount,
+      singleContainerPath
+    });
+    diagnostics.log('save', `Created save backup: ${backup.name} (${backup.fileCount} files).`);
+    notifyStateChanged();
+    return backup;
+  });
+
+  ipcMain.handle('saves:restore', async (_e, zipPath: string) => {
+    const s = configManager.getSettings();
+    const rt = validateLarpInstallation(s.larpDir);
+    await restoreSaveBackup({
+      zipPath,
+      larpDir: s.larpDir,
+      customSaveDir: s.customSaveDir,
+      backupDir: s.backupDir,
+      runtimeVersion: rt.version || 'unknown',
+      consolePreset: s.consolePreset,
+      gameRunning: larpManager.isGameRunning()
+    });
+    diagnostics.log('save', `Restored save backup from ${path.basename(zipPath)}.`);
+    notifyStateChanged();
+  });
+
+  ipcMain.handle('saves:import', async (_e, sourcePath: string) => {
+    const s = configManager.getSettings();
+    const rt = validateLarpInstallation(s.larpDir);
+    const res = await importExternalSaves({
+      sourcePath,
+      larpDir: s.larpDir,
+      customSaveDir: s.customSaveDir,
+      backupDir: s.backupDir,
+      runtimeVersion: rt.version || 'unknown',
+      consolePreset: s.consolePreset,
+      gameRunning: larpManager.isGameRunning()
+    });
+    diagnostics.log('save', `Imported ${res.importedFiles} save file(s).`);
+    notifyStateChanged();
+    return res;
+  });
+
+  ipcMain.handle('saves:rename-backup', (_e, zipPath: string, newName: string) => {
+    const renamed = renameSaveBackup(zipPath, newName);
+    notifyStateChanged();
+    return renamed;
+  });
+
+  ipcMain.handle('saves:delete', (_e, containerPath: string) => {
+    deleteSaveContainer(containerPath, larpManager.isGameRunning());
+    diagnostics.log('save', `Deleted save container: ${path.basename(containerPath)}`, 'warn');
+    notifyStateChanged();
+  });
+
+  // Save Garage (Embedded Save Editor + PC Save Bridge)
+  ipcMain.handle('save-garage:status', async () => {
+    const s = configManager.getSettings();
+    return saveGarageManager.getStatus(s.saveGarageDir, s.larpDir);
+  });
+
+  ipcMain.handle('save-garage:start', async () => {
+    const s = configManager.getSettings();
+    return saveGarageManager.start(s.saveGarageDir, s.larpDir);
+  });
+
+  ipcMain.handle('save-garage:stop', () => {
+    saveGarageManager.stop();
+    const s = configManager.getSettings();
+    return saveGarageManager.getStatus(s.saveGarageDir, s.larpDir);
+  });
+
+  ipcMain.handle('save-garage:restart', async () => {
+    const s = configManager.getSettings();
+    return saveGarageManager.restart(s.saveGarageDir, s.larpDir);
+  });
+
+  ipcMain.handle('save-garage:inspect-pc', async () => {
+    const s = configManager.getSettings();
+    return saveGarageManager.inspectPcSaves(s.larpDir, s.customSaveDir, s.saveGarageDir);
+  });
+
+  ipcMain.handle('save-garage:load-pc', async (_e, slot?: string) => {
+    const s = configManager.getSettings();
+    return saveGarageManager.loadPcSaveIntoEditor({
+      larpDir: s.larpDir,
+      customSaveDir: s.customSaveDir,
+      configuredDir: s.saveGarageDir,
+      slot
+    });
+  });
+
+  ipcMain.handle('save-garage:apply-pc', async (_e, targetSlot?: string) => {
+    const s = configManager.getSettings();
+    const rt = validateLarpInstallation(s.larpDir);
+    const res = await saveGarageManager.applyEditedSaveToPc({
+      larpDir: s.larpDir,
+      customSaveDir: s.customSaveDir,
+      backupDir: s.backupDir,
+      runtimeVersion: rt.version || 'unknown',
+      consolePreset: s.consolePreset,
+      retentionCount: s.backupRetentionCount,
+      gameRunning: larpManager.isGameRunning(),
+      targetSlot
+    });
+    notifyStateChanged();
+    return res;
+  });
+
+  // Menyoo & Mods
+  ipcMain.handle('mods:menyoo-check', async () => {
+    const s = configManager.getSettings();
+    const res = await menyooManager.checkLatestRelease(s.menyooRepoSlug);
+    notifyStateChanged();
+    return { status: menyooManager.getStatus(s.larpDir), error: res.error };
+  });
+
+  ipcMain.handle('mods:menyoo-install', async () => {
+    const s = configManager.getSettings();
+    const status = await menyooManager.installFromGitHub({
+      larpDir: s.larpDir,
+      downloadCacheDir: s.downloadCacheDir,
+      downloadManager,
+      repoSlug: s.menyooRepoSlug,
+      onLog: (msg) => diagnostics.log('mod', msg)
+    });
+    notifyStateChanged();
+    return status;
+  });
+
+  ipcMain.handle('mods:menyoo-install-local', (_e, zipPath: string) => {
+    const s = configManager.getSettings();
+    const status = menyooManager.installFromLocalZip({
+      zipPath,
+      version: path.basename(zipPath, '.zip'),
+      larpDir: s.larpDir,
+      onLog: (msg) => diagnostics.log('mod', msg)
+    });
+    notifyStateChanged();
+    return status;
+  });
+
+  ipcMain.handle('mods:menyoo-toggle', (_e, enabled: boolean) => {
+    const s = configManager.getSettings();
+    const status = menyooManager.setEnabled(s.larpDir, enabled);
+    diagnostics.log('mod', `Menyoo DX12 ${enabled ? 'enabled' : 'disabled'}.`);
+    notifyStateChanged();
+    return status;
+  });
+
+  ipcMain.handle('mods:menyoo-open-key', (_e, key: string) => {
+    const s = configManager.getSettings();
+    menyooManager.setOpenKey(s.larpDir, key);
+    diagnostics.log('mod', `Updated Menyoo open hotkey to ${key}.`);
+    notifyStateChanged();
+  });
+
+  ipcMain.handle('mods:menyoo-uninstall', () => {
+    const s = configManager.getSettings();
+    const status = menyooManager.uninstall(s.larpDir);
+    diagnostics.log('mod', 'Uninstalled Menyoo DX12 cleanly.');
+    notifyStateChanged();
+    return status;
+  });
+
+  ipcMain.handle('mods:relay-start', (_e, bindAddr?: string) => {
+    const s = configManager.getSettings();
+    const ok = menyooManager.startRelay(s.larpDir, bindAddr, (line) => diagnostics.log('mod', line));
+    diagnostics.log('mod', `Started Menyoo Co-Op relay on ${bindAddr || '0.0.0.0:27019'}.`);
+    notifyStateChanged();
+    return ok;
+  });
+
+  ipcMain.handle('mods:relay-stop', () => {
+    menyooManager.stopRelay();
+    diagnostics.log('mod', 'Stopped Menyoo Co-Op relay.');
+    notifyStateChanged();
+  });
+
+  ipcMain.handle('mods:list-managed', () => menyooManager.listManagedMods(configManager.getAppDir()));
+  ipcMain.handle('mods:import-local', (_e, zipPath: string) => {
+    const s = configManager.getSettings();
+    const mod = menyooManager.importLocalModZip({
+      zipPath,
+      larpDir: s.larpDir,
+      appDataDir: configManager.getAppDir()
+    });
+    diagnostics.log('mod', `Imported local mod: ${mod.name} (${mod.files.length} files).`);
+    notifyStateChanged();
+    return mod;
+  });
+  ipcMain.handle('mods:remove-managed', (_e, modId: string) => {
+    const s = configManager.getSettings();
+    const list = menyooManager.removeManagedMod(modId, s.larpDir, configManager.getAppDir());
+    diagnostics.log('mod', `Removed managed mod ${modId}.`);
+    notifyStateChanged();
+    return list;
+  });
+
+  // Logs & Crashes
+  ipcMain.handle('launcher-updater:state', () => launcherUpdater.getState());
+  ipcMain.handle('launcher-updater:check', async () => {
+    const s = configManager.getSettings();
+    return launcherUpdater.checkForUpdates({
+      serverUrl: s.launcherUpdateServerUrl,
+      channel: s.launcherUpdateChannel,
+      skippedVersions: s.skippedLauncherVersions
+    });
+  });
+  ipcMain.handle('launcher-updater:download', async () => {
+    const s = configManager.getSettings();
+    return launcherUpdater.downloadUpdate(s.downloadCacheDir);
+  });
+  ipcMain.handle('launcher-updater:cancel', () => {
+    launcherUpdater.cancelDownload();
+    return launcherUpdater.getState();
+  });
+  ipcMain.handle('launcher-updater:install', async (_e, force?: boolean) => {
+    const s = configManager.getSettings();
+    const sg = await saveGarageManager.getStatus(s.saveGarageDir, s.larpDir);
+    return launcherUpdater.installDownloadedUpdate({
+      gameRunning: larpManager.isGameRunning(),
+      saveEditorModified: Boolean(sg.activeSaveOpen && sg.activeSaveModified),
+      force: Boolean(force),
+      onBeforeQuit: () => {
+        saveGarageManager?.stop();
+        menyooManager?.stopRelay();
+        app.quit();
+      }
+    });
+  });
+  ipcMain.handle('launcher-updater:skip', (_e, version: string) => {
+    const s = configManager.getSettings();
+    if (version && !s.skippedLauncherVersions.includes(version)) {
+      configManager.updateSettings({
+        skippedLauncherVersions: [...s.skippedLauncherVersions, version]
+      });
+    }
+    notifyStateChanged();
+    return launcherUpdater.getState();
+  });
+
+  ipcMain.handle('logs:get', () => ({
+    logs: diagnostics.getLogs(),
+    logFilePath: diagnostics.getLogFilePath()
+  }));
+  ipcMain.handle('logs:clear', () => diagnostics.clearLogs());
+  ipcMain.handle('crashes:get', () => diagnostics.getCrashes());
+  ipcMain.handle('diagnostics:export', async () => {
+    if (!mainWindow) return null;
+    const res = await dialog.showSaveDialog(mainWindow, {
+      title: 'Export Sanitized Diagnostics',
+      defaultPath: `light-launcher-diagnostics-${Date.now()}.txt`,
+      filters: [{ name: 'Text Files', extensions: ['txt'] }]
+    });
+    if (res.canceled || !res.filePath) return null;
+    const hw = await getHardware();
+    return diagnostics.exportSanitizedDiagnostics(res.filePath, configManager.getSettings(), hw);
+  });
+}
+
+app.whenReady().then(async () => {
+  configManager = new ConfigManager();
+  diagnostics = new DiagnosticsService(configManager.getAppDir(), (entry) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('event:log', entry);
+    }
+  });
+  downloadManager = new DownloadManager((tasks) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('event:downloads', tasks);
+    }
+  });
+  larpManager = new LarpManager();
+  menyooManager = new MenyooManager();
+  saveGarageManager = new SaveGarageManager((msg, level) => {
+    diagnostics.log('save', msg, level || 'info');
+  });
+  const initSettings = configManager.getSettings();
+  launcherUpdater = new LauncherUpdater(app.getVersion(), {
+    serverUrl: initSettings.launcherUpdateServerUrl,
+    channel: initSettings.launcherUpdateChannel,
+    onUpdate: (st) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('event:launcher-update', st);
+      }
+    },
+    onLog: (msg, level) => diagnostics.log('update', msg, level || 'info')
+  });
+
+  // Allow Save Garage's local 127.0.0.1 UI to render cleanly inside Light Launcher's embedded iframe
+  session.defaultSession.webRequest.onHeadersReceived(
+    { urls: ['http://127.0.0.1:*/*', 'http://localhost:*/*'] },
+    (details, callback) => {
+      const headers = { ...(details.responseHeaders || {}) };
+      for (const key of Object.keys(headers)) {
+        const lower = key.toLowerCase();
+        if (lower === 'x-frame-options') {
+          delete headers[key];
+        } else if (lower === 'content-security-policy' && Array.isArray(headers[key])) {
+          headers[key] = headers[key].map((v) =>
+            v.replace(/frame-ancestors\s+[^;]+;?/gi, '').trim()
+          );
+        }
+      }
+      callback({ responseHeaders: headers });
+    }
+  );
+
+  // Auto-detect directories on first launch if none set yet (never hardcoding usernames)
+  const s = configManager.getSettings();
+  if (!s.gameDir && !s.larpDir) {
+    const detected = autoDetectDirectories();
+    const patch: Partial<LauncherSettings> = {};
+    if (detected.gameDirs[0]) patch.gameDir = detected.gameDirs[0];
+    if (detected.larpDirs[0]) {
+      patch.larpDir = detected.larpDirs[0];
+      const ini = readLarpOptionsIni(detected.larpDirs[0]);
+      patch.frameRate = ini.frameRate;
+      patch.streamBudget = ini.streamBudget;
+    }
+    if (Object.keys(patch).length > 0) {
+      configManager.updateSettings(patch);
+    }
+  }
+
+  setupSaveWatcher(configManager.getSettings().larpDir, configManager.getSettings().customSaveDir);
+  registerIpcHandlers();
+  createWindow();
+  diagnostics.log('launcher', `Light Launcher v${app.getVersion()} started.`);
+});
+
+app.on('before-quit', () => {
+  saveGarageManager?.stop();
+  menyooManager?.stopRelay();
+});
+
+app.on('window-all-closed', () => {
+  saveGarageManager?.stop();
+  menyooManager?.stopRelay();
+  if (saveWatcher) saveWatcher.close();
+  app.quit();
+});

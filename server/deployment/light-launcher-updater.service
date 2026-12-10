@@ -1,0 +1,23 @@
+[Unit]
+Description=Light Launcher & Save Editor Update API
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=llupdater
+Group=llupdater
+WorkingDirectory=/opt/light-launcher/api
+EnvironmentFile=/opt/light-launcher/api/.env
+ExecStart=/usr/bin/node /opt/light-launcher/api/server.mjs
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/light-launcher/api/data
+MemoryMax=256M
+
+[Install]
+WantedBy=multi-user.target

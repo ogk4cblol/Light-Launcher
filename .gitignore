@@ -1,0 +1,16 @@
+node_modules/
+dist/
+dist-electron/
+release/
+*.log
+*.tmp
+*.part
+.env
+*.pem
+__pycache__/
+*.pyc
+server/data/
+.DS_Store
+Thumbs.db
+
+.github/workflows/

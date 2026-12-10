@@ -1,0 +1,58 @@
+name: Build, Sign & Publish Light Launcher Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-publish:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run automated tests
+        run: npm test
+
+      - name: Build application and Windows installers
+        run: npm run package
+
+      - name: Sign release artifacts & generate SHA256SUMS
+        env:
+          LIGHT_LAUNCHER_SIGNING_KEY_PEM: ${{ secrets.LIGHT_LAUNCHER_SIGNING_KEY_PEM }}
+          RELEASE_VERSION: ${{ github.ref_name }}
+        run: |
+          $env:RELEASE_VERSION = $env:RELEASE_VERSION -replace '^v', ''
+          node scripts/sign-release.mjs
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            release/Light Launcher Setup *.exe
+            release/Light-Launcher-*-Windows-x64-Portable.exe
+            release/update-manifest.json
+            release/SHA256SUMS.txt
+
+      - name: Trigger VPS Update API sync
+        if: ${{ secrets.VPS_ADMIN_TOKEN != '' }}
+        env:
+          VPS_ADMIN_TOKEN: ${{ secrets.VPS_ADMIN_TOKEN }}
+          UPDATE_API_URL: ${{ vars.UPDATE_API_URL || 'https://srv1693341.hstgr.cloud' }}
+        run: |
+          Invoke-RestMethod -Method Post -Uri "$env:UPDATE_API_URL/api/v1/admin/sync" -Headers @{ Authorization = "Bearer $env:VPS_ADMIN_TOKEN" }

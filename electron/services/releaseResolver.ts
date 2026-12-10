@@ -1,0 +1,451 @@
+import {
+  ClassifiedAsset,
+  GitHubAsset,
+  GitHubRelease,
+  GpuVendor,
+  InstallPlan,
+  InstallStep,
+  PackageKind,
+  ReleaseChannel
+} from './types';
+
+const GITHUB_API_BASE = 'https://api.github.com';
+const USER_AGENT = 'Light-Launcher/1.0.0 (+https://github.com/larpcity/larp)';
+
+/**
+ * Simple semver-aware comparator for LarpCity tags (e.g. v1.3.1-rc.3 vs v1.3.0 vs v1.2.4).
+ */
+export function parseVersionTuple(tag: string): {
+  major: number;
+  minor: number;
+  patch: number;
+  prerelease: string;
+} {
+  const clean = tag.trim().replace(/^v/i, '');
+  const m = clean.match(/^(\d+)\.(\d+)(?:\.(\d+))?(?:[-.](.+))?$/);
+  if (!m) {
+    return { major: 0, minor: 0, patch: 0, prerelease: clean };
+  }
+  return {
+    major: Number(m[1]),
+    minor: Number(m[2]),
+    patch: Number(m[3] || 0),
+    prerelease: (m[4] || '').toLowerCase()
+  };
+}
+
+export function compareVersions(a: string, b: string): number {
+  const va = parseVersionTuple(a);
+  const vb = parseVersionTuple(b);
+  if (va.major !== vb.major) return va.major - vb.major;
+  if (va.minor !== vb.minor) return va.minor - vb.minor;
+  if (va.patch !== vb.patch) return va.patch - vb.patch;
+  // Stable release > prerelease of same base version
+  if (!va.prerelease && vb.prerelease) return 1;
+  if (va.prerelease && !vb.prerelease) return -1;
+  return va.prerelease.localeCompare(vb.prerelease, undefined, { numeric: true });
+}
+
+export function detectAssetGpuVendor(name: string): GpuVendor | 'any' {
+  const lower = name.toLowerCase();
+  if (lower.includes('nvidia') || lower.includes('nv-')) return 'nvidia';
+  if (lower.includes('amd') || lower.includes('radeon')) return 'amd';
+  if (lower.includes('intel') || lower.includes('arc')) return 'intel';
+  return 'any';
+}
+
+export function classifyAssetKind(assetName: string, releaseBody: string): PackageKind {
+  const lower = assetName.toLowerCase();
+  if (
+    lower.includes('source') ||
+    lower.endsWith('.tar.gz') ||
+    lower.endsWith('.tar.xz') ||
+    lower.endsWith('-src.zip') ||
+    lower.endsWith('.sha256') ||
+    lower.endsWith('.sig') ||
+    lower.endsWith('.txt') ||
+    lower.endsWith('.md')
+  ) {
+    return 'source';
+  }
+  if (lower.endsWith('.exe')) {
+    return 'exe';
+  }
+  if (lower.endsWith('.zip') || lower.endsWith('.7z')) {
+    if (lower.includes('update') || lower.includes('patch') || lower.includes('hotfix')) {
+      return 'update';
+    }
+    if (lower.includes('full') || lower.includes('complete') || lower.includes('bundle')) {
+      return 'full';
+    }
+    // Check release body hints when zip doesn't explicitly say FULL or UPDATE
+    const bodyLower = (releaseBody || '').toLowerCase();
+    if (
+      bodyLower.includes('update only') ||
+      bodyLower.includes('requires full') ||
+      bodyLower.includes('extract over')
+    ) {
+      return 'update';
+    }
+    return 'full';
+  }
+  return 'unknown';
+}
+
+/**
+ * Extracts prerequisite version mentioned in release notes (e.g. "requires v1.2.4", "base: v1.3.0").
+ */
+export function extractRequiredBaseVersion(releaseBody: string): string | null {
+  if (!releaseBody) return null;
+  const patterns = [
+    /requires?\s+(?:full\s+|base\s+)?(?:build\s+|package\s+)?(v?\d+\.\d+(?:\.\d+)?(?:-[a-z0-9.]+)?)/i,
+    /base(?:\s+version)?:\s*(v?\d+\.\d+(?:\.\d+)?(?:-[a-z0-9.]+)?)/i,
+    /on\s+top\s+of\s+(v?\d+\.\d+(?:\.\d+)?(?:-[a-z0-9.]+)?)/i,
+    /extract\s+over\s+(v?\d+\.\d+(?:\.\d+)?(?:-[a-z0-9.]+)?)/i
+  ];
+  for (const rx of patterns) {
+    const m = releaseBody.match(rx);
+    if (m && m[1]) {
+      return m[1].startsWith('v') || m[1].startsWith('V') ? m[1] : `v${m[1]}`;
+    }
+  }
+  return null;
+}
+
+/**
+ * Extracts published SHA-256 checksum for a given filename (or larp.exe) from release notes.
+ */
+export function extractSha256ForAsset(releaseBody: string, assetName: string): string | null {
+  if (!releaseBody) return null;
+  const escaped = assetName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  // Match "<hash>  <filename>" or "<filename> ... <64-hex>" on the same line
+  const rx1 = new RegExp(`([a-fA-F0-9]{64})\\s+\\*?${escaped}`, 'i');
+  const rx2 = new RegExp(`${escaped}[^\\r\\n]{0,40}\\b([a-fA-F0-9]{64})\\b`, 'i');
+  const m1 = releaseBody.match(rx1);
+  if (m1) return m1[1].toLowerCase();
+  const m2 = releaseBody.match(rx2);
+  if (m2) return m2[1].toLowerCase();
+  return null;
+}
+
+export function classifyReleases(releases: GitHubRelease[]): ClassifiedAsset[] {
+  const results: ClassifiedAsset[] = [];
+  for (const rel of releases) {
+    if (rel.draft) continue;
+    const reqBase = extractRequiredBaseVersion(rel.body || '');
+    for (const asset of rel.assets || []) {
+      const kind = classifyAssetKind(asset.name, rel.body || '');
+      if (kind === 'source' || kind === 'unknown') continue;
+      // Only accept Windows builds
+      const lower = asset.name.toLowerCase();
+      if (lower.includes('linux') || lower.includes('macos') || lower.includes('darwin')) {
+        continue;
+      }
+      results.push({
+        releaseTag: rel.tag_name,
+        releaseName: rel.name || rel.tag_name,
+        publishedAt: rel.published_at,
+        prerelease: Boolean(rel.prerelease) || /-(rc|alpha|beta|test|pre)/i.test(rel.tag_name),
+        releaseBody: rel.body || '',
+        htmlUrl: rel.html_url,
+        asset,
+        kind,
+        gpuVendor: detectAssetGpuVendor(asset.name),
+        requiredBaseVersion: reqBase,
+        expectedSha256: extractSha256ForAsset(rel.body || '', asset.name)
+      });
+    }
+  }
+  return results;
+}
+
+function gpuMatches(assetGpu: GpuVendor | 'any', targetGpu: GpuVendor): boolean {
+  if (assetGpu === 'any') return true;
+  if (targetGpu === 'unknown') return assetGpu === 'nvidia';
+  return assetGpu === targetGpu;
+}
+
+/**
+ * Intelligent dependency-aware installation plan resolver.
+ * Resolves FULL -> intermediate UPDATE(s) -> target UPDATE / standalone exe in strict order,
+ * never mixing incompatible GPU builds, and refusing to guess if no compatible FULL base exists.
+ */
+export function resolveInstallPlan(
+  releases: GitHubRelease[],
+  options: {
+    gpuVendor: GpuVendor;
+    channel: ReleaseChannel;
+    targetVersion?: string;
+    installedBaseVersion?: string | null;
+    installedGpuVendor?: GpuVendor | null;
+  }
+): InstallPlan {
+  const { gpuVendor, channel, targetVersion, installedBaseVersion, installedGpuVendor } = options;
+  const warnings: string[] = [];
+
+  if (!releases || releases.length === 0) {
+    return {
+      resolvable: false,
+      targetVersion: targetVersion || '',
+      baseVersion: null,
+      gpuVendor,
+      prerelease: false,
+      steps: [],
+      totalDownloadBytes: 0,
+      warnings,
+      errorReason:
+        'No binary releases are currently published on the upstream GitHub repository. You can import an existing LarpCity folder or install from local ZIP package(s).',
+      releaseNotes: '',
+      publishedAt: '',
+      htmlUrl: ''
+    };
+  }
+
+  const allClassified = classifyReleases(releases);
+  const channelFiltered = allClassified.filter((item) => {
+    if (targetVersion && item.releaseTag.toLowerCase() === targetVersion.toLowerCase()) {
+      return true;
+    }
+    if (channel === 'stable' && item.prerelease) return false;
+    return true;
+  });
+
+  const gpuCompatible = channelFiltered.filter((item) => gpuMatches(item.gpuVendor, gpuVendor));
+  if (gpuCompatible.length === 0) {
+    return {
+      resolvable: false,
+      targetVersion: targetVersion || '',
+      baseVersion: null,
+      gpuVendor,
+      prerelease: false,
+      steps: [],
+      totalDownloadBytes: 0,
+      warnings,
+      errorReason: `No compatible ${gpuVendor.toUpperCase()} Windows builds were found in the ${channel} channel. Try switching to the experimental channel or importing a local build.`,
+      releaseNotes: '',
+      publishedAt: '',
+      htmlUrl: ''
+    };
+  }
+
+  // Sort newest first by semantic version, preferring FULL over UPDATE over EXE within same tag
+  const kindRank = (k: PackageKind) => (k === 'full' ? 3 : k === 'update' ? 2 : 1);
+  const sorted = [...gpuCompatible].sort((a, b) => {
+    const cmp = compareVersions(b.releaseTag, a.releaseTag);
+    if (cmp !== 0) return cmp;
+    return kindRank(b.kind) - kindRank(a.kind);
+  });
+
+  const targetAsset = targetVersion
+    ? sorted.find((i) => i.releaseTag.toLowerCase() === targetVersion.toLowerCase())
+    : sorted[0];
+
+  if (!targetAsset) {
+    return {
+      resolvable: false,
+      targetVersion: targetVersion || '',
+      baseVersion: null,
+      gpuVendor,
+      prerelease: false,
+      steps: [],
+      totalDownloadBytes: 0,
+      warnings,
+      errorReason: `Requested version ${targetVersion} has no compatible ${gpuVendor.toUpperCase()} Windows asset.`,
+      releaseNotes: '',
+      publishedAt: '',
+      htmlUrl: ''
+    };
+  }
+
+  const steps: InstallStep[] = [];
+  const toStep = (order: number, item: ClassifiedAsset): InstallStep => ({
+    order,
+    releaseTag: item.releaseTag,
+    assetName: item.asset.name,
+    downloadUrl: item.asset.browser_download_url,
+    size: item.asset.size,
+    kind: item.kind,
+    gpuVendor: item.gpuVendor,
+    expectedSha256: item.expectedSha256,
+    assetId: item.asset.id
+  });
+
+  // Case 1: Target release itself has a FULL package
+  if (targetAsset.kind === 'full') {
+    steps.push(toStep(1, targetAsset));
+    return {
+      resolvable: true,
+      targetVersion: targetAsset.releaseTag,
+      baseVersion: targetAsset.releaseTag,
+      gpuVendor,
+      prerelease: targetAsset.prerelease,
+      steps,
+      totalDownloadBytes: targetAsset.asset.size,
+      warnings,
+      errorReason: null,
+      releaseNotes: targetAsset.releaseBody,
+      publishedAt: targetAsset.publishedAt,
+      htmlUrl: targetAsset.htmlUrl
+    };
+  }
+
+  // Case 2: Target is an UPDATE or standalone EXE -> must resolve FULL base + any intermediate updates
+  const allGpuCompatible = allClassified.filter((item) => gpuMatches(item.gpuVendor, gpuVendor));
+  const fullPackages = allGpuCompatible
+    .filter((i) => i.kind === 'full' && compareVersions(i.releaseTag, targetAsset.releaseTag) <= 0)
+    .sort((a, b) => compareVersions(b.releaseTag, a.releaseTag));
+
+  let chosenBase: ClassifiedAsset | undefined;
+  if (targetAsset.requiredBaseVersion) {
+    chosenBase = fullPackages.find(
+      (f) => f.releaseTag.toLowerCase() === targetAsset.requiredBaseVersion!.toLowerCase()
+    );
+    if (!chosenBase) {
+      return {
+        resolvable: false,
+        targetVersion: targetAsset.releaseTag,
+        baseVersion: null,
+        gpuVendor,
+        prerelease: targetAsset.prerelease,
+        steps: [],
+        totalDownloadBytes: 0,
+        warnings,
+        errorReason: `Release ${targetAsset.releaseTag} explicitly requires base version ${targetAsset.requiredBaseVersion}, which was not found among compatible ${gpuVendor.toUpperCase()} FULL packages.`,
+        releaseNotes: targetAsset.releaseBody,
+        publishedAt: targetAsset.publishedAt,
+        htmlUrl: targetAsset.htmlUrl
+      };
+    }
+  } else {
+    chosenBase = fullPackages[0];
+  }
+
+  const canReuseInstalledBase =
+    Boolean(installedBaseVersion) &&
+    (!installedGpuVendor || installedGpuVendor === gpuVendor) &&
+    chosenBase &&
+    compareVersions(installedBaseVersion!, chosenBase.releaseTag) >= 0 &&
+    compareVersions(installedBaseVersion!, targetAsset.releaseTag) < 0;
+
+  if (!chosenBase && !canReuseInstalledBase) {
+    return {
+      resolvable: false,
+      targetVersion: targetAsset.releaseTag,
+      baseVersion: null,
+      gpuVendor,
+      prerelease: targetAsset.prerelease,
+      steps: [],
+      totalDownloadBytes: 0,
+      warnings,
+      errorReason: `Release ${targetAsset.releaseTag} is an ${targetAsset.kind.toUpperCase()} package, but no compatible ${gpuVendor.toUpperCase()} FULL base package exists in upstream releases to build from.`,
+      releaseNotes: targetAsset.releaseBody,
+      publishedAt: targetAsset.publishedAt,
+      htmlUrl: targetAsset.htmlUrl
+    };
+  }
+
+  let order = 1;
+  if (!canReuseInstalledBase && chosenBase) {
+    steps.push(toStep(order++, chosenBase));
+  }
+
+  // If target is a standalone exe, check if there is an intermediate UPDATE package between base and target
+  if (targetAsset.kind === 'exe' && chosenBase) {
+    const intermediateUpdates = allGpuCompatible
+      .filter(
+        (i) =>
+          i.kind === 'update' &&
+          compareVersions(i.releaseTag, chosenBase!.releaseTag) > 0 &&
+          compareVersions(i.releaseTag, targetAsset.releaseTag) < 0
+      )
+      .sort((a, b) => compareVersions(a.releaseTag, b.releaseTag));
+    if (intermediateUpdates.length > 0) {
+      const latestIntermediate = intermediateUpdates[intermediateUpdates.length - 1];
+      steps.push(toStep(order++, latestIntermediate));
+      warnings.push(
+        `Included intermediate update ${latestIntermediate.releaseTag} before applying standalone executable ${targetAsset.releaseTag}.`
+      );
+    }
+  }
+
+  steps.push(toStep(order++, targetAsset));
+
+  return {
+    resolvable: true,
+    targetVersion: targetAsset.releaseTag,
+    baseVersion: chosenBase ? chosenBase.releaseTag : installedBaseVersion || null,
+    gpuVendor,
+    prerelease: targetAsset.prerelease,
+    steps,
+    totalDownloadBytes: steps.reduce((sum, s) => sum + s.size, 0),
+    warnings,
+    errorReason: null,
+    releaseNotes: targetAsset.releaseBody,
+    publishedAt: targetAsset.publishedAt,
+    htmlUrl: targetAsset.htmlUrl
+  };
+}
+
+/**
+ * Fetches all releases from a GitHub repository with pagination and clear rate-limit error handling.
+ */
+export async function fetchGitHubReleases(
+  repoSlug: string,
+  maxPages = 5
+): Promise<{ releases: GitHubRelease[]; rateLimited: boolean; error: string | null }> {
+  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repoSlug)) {
+    return { releases: [], rateLimited: false, error: `Invalid GitHub repository slug: ${repoSlug}` };
+  }
+
+  const all: GitHubRelease[] = [];
+  let nextUrl: string | null = `${GITHUB_API_BASE}/repos/${repoSlug}/releases?per_page=50`;
+  let page = 0;
+
+  try {
+    while (nextUrl && page < maxPages) {
+      page++;
+      const res = await fetch(nextUrl, {
+        headers: {
+          'User-Agent': USER_AGENT,
+          Accept: 'application/vnd.github+json'
+        }
+      });
+
+      if (res.status === 403 && res.headers.get('x-ratelimit-remaining') === '0') {
+        const reset = res.headers.get('x-ratelimit-reset');
+        const resetMsg = reset ? ` Resets at ${new Date(Number(reset) * 1000).toLocaleTimeString()}.` : '';
+        return {
+          releases: all,
+          rateLimited: true,
+          error: `GitHub API rate limit reached.${resetMsg}`
+        };
+      }
+
+      if (!res.ok) {
+        return {
+          releases: all,
+          rateLimited: false,
+          error: `GitHub API returned HTTP ${res.status} for ${repoSlug}.`
+        };
+      }
+
+      const data = (await res.json()) as GitHubRelease[];
+      if (Array.isArray(data)) {
+        all.push(...data);
+      }
+
+      // Parse Link header for pagination
+      const linkHeader = res.headers.get('link') || '';
+      const nextMatch = linkHeader.match(/<([^>]+)>;\s*rel="next"/);
+      nextUrl = nextMatch ? nextMatch[1] : null;
+    }
+
+    return { releases: all, rateLimited: false, error: null };
+  } catch (err) {
+    return {
+      releases: all,
+      rateLimited: false,
+      error: `Network error contacting GitHub: ${err instanceof Error ? err.message : String(err)}`
+    };
+  }
+}
