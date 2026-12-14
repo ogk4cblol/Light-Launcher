@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.6.2] - 2026-12-14
+
+### Added
+- VODKA runtime support, including install and update from the runtime manager without starting the game.
+- Save Garage 1.61.0, with Missions and news read-state editing.
+- Shared picture settings for VODKA, LarpCity, and LarpCity AMD.
+
+### Fixed
+- Runtime install and update no longer launch the game.
+- Crash reports describe null-pointer faults that happen inside the game runtime.
+
 ## [1.6.1] - 2026-12-10
 
 ### Fixed
