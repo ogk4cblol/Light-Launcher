@@ -652,7 +652,7 @@ export const RuntimeManagerPanel: React.FC<RuntimeManagerPanelProps> = ({
                       disabled={!!busyAction}
                       onClick={() =>
                         runAction('larp-verify', async () => {
-                          const v = await window.lightLauncher.verifyInstallation();
+                          const v = await window.lightLauncher.verifyInstallation('larpcity');
                           await onRefresh(true);
                           onNotify(
                             v.runtime.valid

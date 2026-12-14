@@ -153,6 +153,41 @@ function requireMenyooTargets(settings: LauncherSettings): string[] {
   return dirs;
 }
 
+async function activeRuntimeCheck(
+  settings: LauncherSettings,
+  larpCheck: ReturnType<typeof validateLarpInstallation>
+): Promise<{ runtimeValid: boolean; runtimeVersion: string | null; runtimeMissingFiles: string[] }> {
+  if (settings.activeRuntime === 'vodka') {
+    const check = validateVodkaInstallation(defaultVodkaDir(settings));
+    return { runtimeValid: check.valid, runtimeVersion: check.version, runtimeMissingFiles: check.missingFiles };
+  }
+  if (settings.activeRuntime === 'larp-amd') {
+    const dir =
+      settings.larpAmdDir && fs.existsSync(path.join(settings.larpAmdDir, 'bin', 'larp.exe'))
+        ? settings.larpAmdDir
+        : path.join(os.homedir(), 'Downloads', 'larp-amd');
+    const check = validateLarpInstallation(dir);
+    return { runtimeValid: check.valid, runtimeVersion: check.version, runtimeMissingFiles: check.missingFiles };
+  }
+  if (settings.activeRuntime === 'darner') {
+    const status = await inspectDarnerInstallation({
+      gameDir: settings.gameDir,
+      configuredDarnerDir: settings.darnerDir,
+      larpDir: settings.larpDir
+    });
+    return {
+      runtimeValid: status.valid,
+      runtimeVersion: status.installedVersion,
+      runtimeMissingFiles: status.missingItems
+    };
+  }
+  return {
+    runtimeValid: larpCheck.valid,
+    runtimeVersion: larpCheck.version,
+    runtimeMissingFiles: larpCheck.missingFiles
+  };
+}
+
 async function buildStateSnapshot(): Promise<LauncherStateSnapshot> {
   const settings = configManager.getSettings();
   const hardware = await getHardware();
@@ -165,15 +200,7 @@ async function buildStateSnapshot(): Promise<LauncherStateSnapshot> {
     settings,
     hardware,
     gameValidation,
-    runtimeValid: settings.activeRuntime === 'vodka'
-      ? validateVodkaInstallation(defaultVodkaDir(settings)).valid
-      : runtimeCheck.valid,
-    runtimeVersion: settings.activeRuntime === 'vodka'
-      ? validateVodkaInstallation(defaultVodkaDir(settings)).version
-      : runtimeCheck.version,
-    runtimeMissingFiles: settings.activeRuntime === 'vodka'
-      ? validateVodkaInstallation(defaultVodkaDir(settings)).missingFiles
-      : runtimeCheck.missingFiles,
+    ...(await activeRuntimeCheck(settings, runtimeCheck)),
     gameRunning: larpManager.isGameRunning() || darnerManager.isRunning() || vodkaManager.isRunning(),
     gameLaunching: larpManager.isLaunching() || vodkaManager.isLaunching(),
     playtime: configManager.getPlaytime(),
@@ -520,13 +547,45 @@ function registerIpcHandlers(): void {
   });
 
   // Runtime Verification, Updates & Version Management
-  ipcMain.handle('runtime:verify', () => {
+  ipcMain.handle('runtime:verify', async (_e, requested?: string) => {
     const s = configManager.getSettings();
     const game = validateGameDirectory(s.gameDir);
-    const runtime = validateLarpInstallation(s.larpDir);
+    const target = requested || s.activeRuntime || 'larpcity';
+    let runtime: {
+      valid: boolean;
+      version: string | null;
+      missingFiles: string[];
+      name: string;
+      gpuVendor?: string;
+      manifest?: unknown;
+    };
+    if (target === 'vodka') {
+      const check = validateVodkaInstallation(defaultVodkaDir(s));
+      runtime = { ...check, name: 'VODKA' };
+    } else if (target === 'larp-amd') {
+      const dir =
+        s.larpAmdDir && fs.existsSync(path.join(s.larpAmdDir, 'bin', 'larp.exe'))
+          ? s.larpAmdDir
+          : path.join(os.homedir(), 'Downloads', 'larp-amd');
+      runtime = { ...validateLarpInstallation(dir), name: 'LarpCity AMD' };
+    } else if (target === 'darner') {
+      const status = await inspectDarnerInstallation({
+        gameDir: s.gameDir,
+        configuredDarnerDir: s.darnerDir,
+        larpDir: s.larpDir
+      });
+      runtime = {
+        valid: status.valid,
+        version: status.installedVersion,
+        missingFiles: status.missingItems,
+        name: 'Darner'
+      };
+    } else {
+      runtime = { ...validateLarpInstallation(s.larpDir), name: 'LarpCity' };
+    }
     diagnostics.log(
       'runtime',
-      `Verification: Game=${game.valid ? 'OK' : 'MISSING'}, Runtime=${runtime.valid ? runtime.version || 'OK' : 'MISSING'}`,
+      `Verification: Game=${game.valid ? 'OK' : 'MISSING'}, ${runtime.name}=${runtime.valid ? runtime.version || 'OK' : 'MISSING'}`,
       game.valid && runtime.valid ? 'info' : 'warn'
     );
     return { game, runtime };

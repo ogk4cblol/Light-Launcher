@@ -706,7 +706,7 @@ export function buildCrashReport(params: {
       `Game engine Access Violation (0xC0000005 / exit code ${params.exitCode ?? 3221225477}) inside the game runtime — this crash occurred inside GTA VI / the compatibility layer itself, not Light Launcher.`
     );
     possibleCauses.push(
-      'Internal GTA VI / LarpCity runtime stability bug, corrupted shader cache, GPU driver timeout/overclock, or an incompatible mod/menu.'
+      'Internal GTA VI or compatibility-layer stability bug, corrupted shader cache, GPU driver timeout/overclock, or an incompatible mod/menu.'
     );
     suggestions.push(
       'If you have a 12 GB+ GPU (e.g., RTX 4070 SUPER), try the Series X preset instead of Series S, test once without mods, and verify your game files if it crashes in the same spot.'

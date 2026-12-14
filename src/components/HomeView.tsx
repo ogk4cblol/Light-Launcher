@@ -98,6 +98,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const { settings, hardware, gameValidation, runtimeValid, runtimeVersion, gameRunning, gameLaunching, menyoo } =
     state;
   const activeRuntime: RuntimeId = settings.activeRuntime || 'larpcity';
+  const runtimeLabel =
+    activeRuntime === 'darner'
+      ? 'Darner'
+      : activeRuntime === 'vodka'
+        ? 'VODKA'
+        : activeRuntime === 'larp-amd'
+          ? 'LarpCity AMD'
+          : 'LarpCity';
 
   const darner = runtimeInspection?.darner;
   const larp = runtimeInspection?.larp;
@@ -246,7 +254,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
           whileHover={{ y: -1 }}
           whileTap={{ scale: 0.96 }}
           onClick={onOpenRuntimeManager}
-          title="Manage LarpCity & Darner Runtimes"
+          title="Manage VODKA, LarpCity, LarpCity AMD, and Darner"
           style={{ width: 'auto', padding: '0 14px', gap: 7, fontSize: 12.5, fontWeight: 600 }}
         >
           <SlidersHorizontal size={15} />
@@ -575,12 +583,12 @@ export const HomeView: React.FC<HomeViewProps> = ({
               : !gameValidation.valid
                 ? 'Game directory required'
                 : !selectedInstalled
-                  ? `${activeRuntime === 'darner' ? 'Darner' : 'LarpCity'} not installed`
+                  ? `${runtimeLabel} not installed`
                   : !selectedValid
-                    ? `${activeRuntime === 'darner' ? 'Darner' : 'LarpCity'} installation incomplete`
+                    ? `${runtimeLabel} installation incomplete`
                     : selectedOutdated
                       ? `Update available (${selectedInstalledVer} → ${selectedLatestVer})`
-                      : `Ready to play via ${activeRuntime === 'darner' ? 'Darner' : 'LarpCity'}`}
+                      : `Ready to play via ${runtimeLabel}`}
           </span>
         </div>
         <div className="meta-path" title={selectedDir}>
@@ -593,7 +601,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
             onClick={onOpenRuntimeManager}
             title="Open Runtime Manager"
           >
-            {activeRuntime === 'darner' ? 'Darner' : 'LarpCity'} {selectedInstalledVer}
+            {runtimeLabel} {selectedInstalledVer}
             {selectedOutdated ? ` · New ${selectedLatestVer}` : ''}
           </button>
           <span className="pill" title={menyoo.installed ? `Hotkey: ${menyoo.openKey}` : 'Install from MODS tab'}>

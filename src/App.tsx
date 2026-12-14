@@ -634,7 +634,7 @@ export default function App() {
                     onVerify={async () => {
                       const res = await window.lightLauncher.verifyInstallation();
                       pushToast(
-                        `Game: ${res.game.valid ? 'OK' : 'Missing files'} · Runtime: ${res.runtime.valid ? 'OK' : 'Missing files'}`,
+                        `Game: ${res.game.valid ? 'OK' : 'Missing files'} · ${res.runtime.name || 'Runtime'} ${res.runtime.valid ? res.runtime.version || 'OK' : 'Missing'}${res.runtime.valid && res.runtime.version ? ' OK' : ''}`,
                         res.game.valid && res.runtime.valid ? 'success' : 'warning'
                       );
                     }}
@@ -705,7 +705,7 @@ export default function App() {
                     onVerify={async () => {
                       const res = await window.lightLauncher.verifyInstallation();
                       pushToast(
-                        `Game: ${res.game.valid ? 'OK' : 'Missing'} · Runtime: ${res.runtime.valid ? 'OK' : 'Missing'}`,
+                        `Game: ${res.game.valid ? 'OK' : 'Missing'} · ${res.runtime.name || 'Runtime'} ${res.runtime.valid ? res.runtime.version || 'OK' : 'Missing'}${res.runtime.valid && res.runtime.version ? ' OK' : ''}`,
                         res.game.valid && res.runtime.valid ? 'success' : 'warning'
                       );
                     }}

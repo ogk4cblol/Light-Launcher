@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.6] - 2026-12-14
+
+### Fixed
+- Verify Installation now checks the active runtime, so an installed VODKA, LarpCity AMD, or Darner runtime is not reported as missing.
+- Crash reports describe compatibility-layer faults without naming LarpCity when another runtime is active.
+- The Play page names the active runtime instead of labeling VODKA and LarpCity AMD as LarpCity.
+
 ## [1.6.5] - 2026-12-14
 
 ### Fixed

@@ -250,7 +250,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               onClick={async () => {
                 const res = await window.lightLauncher.verifyInstallation();
                 onToast(
-                  `Game: ${res.game.valid ? 'Valid' : 'Missing files'} · Runtime: ${res.runtime.valid ? res.runtime.version || 'Valid' : 'Missing files'}`
+                  `Game: ${res.game.valid ? 'Valid' : 'Missing files'} · ${res.runtime.name || 'Runtime'}: ${res.runtime.valid ? res.runtime.version || 'Valid' : 'Missing files'}`
                 );
               }}
             >
