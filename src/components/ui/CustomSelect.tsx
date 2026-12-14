@@ -71,24 +71,32 @@ export function CustomSelect<T extends string = string>({
     if (!el) return;
     const rect = el.getBoundingClientRect();
     const gap = 6;
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
-    const width = Math.max(rect.width, 160);
-    const left = Math.max(8, Math.min(rect.left, vw - width - 8));
-    const spaceBelow = Math.max(0, vh - rect.bottom - gap - 12);
-    const spaceAbove = Math.max(0, rect.top - gap - 12);
-    const needed = Math.min(300, Math.max(44, filtered.length * 38 + (searchable ? 42 : 0) + 12));
+    const margin = 10;
+    const viewport = window.visualViewport;
+    const vw = viewport?.width ?? window.innerWidth;
+    const vh = viewport?.height ?? window.innerHeight;
+    const viewLeft = viewport?.offsetLeft ?? 0;
+    const viewTop = viewport?.offsetTop ?? 0;
+    const width = Math.min(Math.max(rect.width, 160), Math.max(160, vw - margin * 2));
+    const left = Math.max(viewLeft + margin, Math.min(rect.left, viewLeft + vw - width - margin));
+    const spaceBelow = Math.max(0, viewTop + vh - rect.bottom - gap - margin);
+    const spaceAbove = Math.max(0, rect.top - gap - margin - viewTop);
+    const searchH = searchable ? 44 : 0;
+    const needed = Math.min(280, Math.max(48, filtered.length * 42 + searchH + 12));
     const flip = spaceBelow < needed && spaceAbove > spaceBelow;
-    const available = flip ? spaceAbove : spaceBelow;
-    const maxHeight = Math.max(72, Math.min(300, available || 72));
+    const available = Math.max(48, flip ? spaceAbove : spaceBelow);
+    const maxHeight = Math.min(280, available);
+    const top = flip
+      ? Math.max(viewTop + margin + Math.min(maxHeight, spaceAbove), rect.top - gap)
+      : Math.min(rect.bottom + gap, viewTop + vh - margin - 48);
     setCoords({
-      top: flip ? rect.top - gap : rect.bottom + gap,
+      top,
       left,
       width,
       maxHeight,
       flipped: flip
     });
-  }, []);
+  }, [filtered.length, searchable]);
 
   useLayoutEffect(() => {
     if (!open) return;
@@ -106,6 +114,26 @@ export function CustomSelect<T extends string = string>({
       setTimeout(() => searchRef.current?.focus(), 20);
     }
   }, [open, searchable, value, filtered.length]);
+
+  useEffect(() => {
+    if (!open) return;
+    const item = popoverRef.current?.querySelectorAll('.se-select-item')[highlightIdx] as HTMLElement | undefined;
+    item?.scrollIntoView({ block: 'nearest' });
+  }, [highlightIdx, open, coords?.maxHeight]);
+
+  useLayoutEffect(() => {
+    if (!open || !coords || !popoverRef.current) return;
+    const box = popoverRef.current.getBoundingClientRect();
+    const viewport = window.visualViewport;
+    const viewTop = viewport?.offsetTop ?? 0;
+    const viewBottom = viewTop + (viewport?.height ?? window.innerHeight);
+    const overflowBottom = box.bottom - (viewBottom - 8);
+    const overflowTop = viewTop + 8 - box.top;
+    const overflow = Math.max(overflowBottom, overflowTop, 0);
+    if (overflow > 1 && coords.maxHeight - overflow >= 48) {
+      setCoords((current) => (current ? { ...current, maxHeight: Math.max(48, current.maxHeight - overflow - 2) } : current));
+    }
+  }, [open, coords, filtered.length]);
 
   useEffect(() => {
     if (!open) return;
@@ -134,7 +162,11 @@ export function CustomSelect<T extends string = string>({
         setOpen(false);
       }
     };
-    const onReposition = () => computeCoords();
+    const onReposition = (event: Event) => {
+      const target = event.target;
+      if (target instanceof Node && popoverRef.current?.contains(target)) return;
+      computeCoords();
+    };
 
     document.addEventListener('mousedown', onDocDown);
     document.addEventListener('keydown', onKey);
@@ -160,7 +192,11 @@ export function CustomSelect<T extends string = string>({
             left: coords.left,
             width: coords.width,
             transform: coords.flipped ? 'translateY(-100%)' : undefined,
-            zIndex: 9999
+            zIndex: 9999,
+            maxHeight: coords.maxHeight,
+            display: 'flex',
+            flexDirection: 'column',
+            overflow: 'hidden'
           }}
           initial={{ opacity: 0, y: coords.flipped ? 6 : -6, scale: 0.98 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -183,7 +219,15 @@ export function CustomSelect<T extends string = string>({
               />
             </div>
           )}
-          <div className="se-select-list" style={{ maxHeight: coords.maxHeight }}>
+          <div
+            className="se-select-list"
+            style={{
+              maxHeight: Math.max(36, coords.maxHeight - (searchable ? 44 : 0)),
+              overflowY: 'auto',
+              overflowX: 'hidden'
+            }}
+            onWheel={(event) => event.stopPropagation()}
+          >
             {filtered.length === 0 ? (
               <div className="se-select-empty">No matching options</div>
             ) : (

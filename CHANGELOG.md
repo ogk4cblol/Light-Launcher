@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.6.4] - 2026-12-14
+
+### Fixed
+- Settings dropdowns stay inside the window and scroll when the options do not fit, including NVIDIA Reflex and Texture Detail.
+- The home menu scrolls when it is taller than the window.
+
 ## [1.6.3] - 2026-12-14
 
 ### Fixed

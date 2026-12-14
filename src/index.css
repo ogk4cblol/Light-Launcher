@@ -556,6 +556,9 @@ body,
   top: 56px;
   left: 96px;
   width: 248px;
+  max-height: min(360px, calc(100vh - 88px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
   background: rgba(13, 15, 22, 0.97);
   backdrop-filter: blur(18px);
   border: 1px solid var(--border-subtle);
@@ -1832,7 +1835,24 @@ body,
 .se-select-list {
   max-height: 264px;
   overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
   padding: 5px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(167, 139, 250, 0.75) transparent;
+}
+
+.se-select-list::-webkit-scrollbar {
+  width: 8px;
+}
+
+.se-select-list::-webkit-scrollbar-thumb {
+  background: rgba(167, 139, 250, 0.7);
+  border-radius: 999px;
+}
+
+.se-select-list::-webkit-scrollbar-track {
+  background: transparent;
 }
 
 .se-select-option,
