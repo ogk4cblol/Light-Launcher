@@ -92,6 +92,22 @@ export interface RuntimeInspection {
     fetchError: string | null;
     running: boolean;
   };
+  vodka?: {
+    installed: boolean;
+    valid: boolean;
+    installDir: string;
+    installedVersion: string | null;
+    missingFiles: string[];
+    detectedExternally: boolean;
+    latestVersion: string | null;
+    updateAvailable: boolean;
+    availableReleases?: RuntimeReleaseOption[];
+    fetchError: string | null;
+    running: boolean;
+    dataDir: string;
+    mods: Array<{ name: string; enabled: boolean; path: string }>;
+    runtimes: Array<{ name: string; present: boolean; path: string }>;
+  };
   larpAmd?: {
     installed: boolean;
     valid: boolean;
@@ -884,6 +900,137 @@ export const RuntimeManagerPanel: React.FC<RuntimeManagerPanelProps> = ({
                       </button>
                     )}
                   </div>
+                </section>
+
+                <section className={`rt-card ${activeRuntime === 'vodka' ? 'active' : ''}`}>
+                  <div className="rt-card-head">
+                    <div>
+                      <div style={{ fontSize: 15, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <span>VODKA</span>
+                        {activeRuntime === 'vodka' && <span className="pill ok">Active</span>}
+                      </div>
+                      <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>github.com/skuza-oss/vodka</div>
+                    </div>
+                    <span className={`pill ${inspection?.vodka?.valid ? 'ok' : ''}`}>
+                      {inspection?.vodka?.updateAvailable ? 'Update Available' : inspection?.vodka?.valid ? 'Installed' : 'Not installed'}
+                    </span>
+                  </div>
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)', margin: '8px 0' }}>
+                    {inspection?.vodka?.installedVersion || 'Not installed'} · Latest {inspection?.vodka?.latestVersion || 'Checking...'}
+                    <div className="rt-path" title={inspection?.vodka?.installDir}>{inspection?.vodka?.installDir || 'Not configured'}</div>
+                    {inspection?.vodka?.fetchError && <div>{inspection.vodka.fetchError}</div>}
+                    {inspection?.vodka?.missingFiles?.length ? <div>Missing: {inspection.vodka.missingFiles.join(', ')}</div> : null}
+                  </div>
+                  <div className="rt-btn-row">
+                    {activeRuntime !== 'vodka' && (
+                      <button type="button" className="btn btn-primary" disabled={!!busyAction} onClick={() => onSelectRuntime('vodka')}>
+                        Switch to VODKA
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      disabled={!!busyAction}
+                      onClick={() =>
+                        runAction('vodka-install', async () => {
+                          const res = await window.lightLauncher.vodkaInstall();
+                          await onRefresh(true);
+                          onNotify(`Installed VODKA ${res.version}. The game was not started.`, 'success');
+                        })
+                      }
+                    >
+                      {inspection?.vodka?.installed ? 'Update / Repair' : 'Install Latest Stable'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn"
+                      disabled={!!busyAction || !inspection?.vodka?.installed}
+                      onClick={() =>
+                        runAction('vodka-shaders', async () => {
+                          const res = await window.lightLauncher.vodkaPrepareShaders();
+                          onNotify(res.ok ? 'Shader preparation finished.' : `Shader preparation exited with ${res.code}.`, res.ok ? 'success' : 'warning');
+                        })
+                      }
+                    >
+                      Prepare Shaders
+                    </button>
+                    <button
+                      type="button"
+                      className="btn"
+                      disabled={!!busyAction}
+                      onClick={() =>
+                        runAction('vodka-setup', async () => {
+                          const checks = await window.lightLauncher.vodkaPcSetup();
+                          const bad = checks.filter((c: { ok: boolean; label: string; detail: string }) => !c.ok);
+                          onNotify(bad.length ? bad.map((c: { label: string; detail: string }) => `${c.label}: ${c.detail}`).join(' · ') : 'PC setup checks passed.', bad.length ? 'warning' : 'success');
+                        })
+                      }
+                    >
+                      PC Setup
+                    </button>
+                    <button
+                      type="button"
+                      className="btn"
+                      disabled={!!busyAction}
+                      onClick={() =>
+                        runAction('vodka-saves', async () => {
+                          const res = await window.lightLauncher.vodkaImportSaves();
+                          onNotify(`Imported LarpCity saves into ${res.dest}.`, 'success');
+                        })
+                      }
+                    >
+                      Import LarpCity Saves
+                    </button>
+                    <button type="button" className="btn" onClick={() => window.lightLauncher.vodkaOpenMods()}>
+                      Open Mods Folder
+                    </button>
+                    {inspection?.vodka?.installDir && (
+                      <button type="button" className="btn" onClick={() => window.lightLauncher.openPath(inspection.vodka!.installDir)}>
+                        Open Folder
+                      </button>
+                    )}
+                  </div>
+                  {(inspection?.vodka?.availableReleases || []).length > 1 && (
+                    <div style={{ marginTop: 8 }}>
+                      <CustomSelect
+                        value={inspection?.vodka?.installedVersion || inspection?.vodka?.latestVersion || ''}
+                        onChange={(tag) =>
+                          runAction('vodka-version', async () => {
+                            const res = await window.lightLauncher.vodkaInstall(tag);
+                            await onRefresh(true);
+                            onNotify(`Installed VODKA ${res.version}. The game was not started.`, 'success');
+                          })
+                        }
+                        options={(inspection?.vodka?.availableReleases || []).map((r) => ({
+                          value: r.tagName,
+                          label: r.tagName,
+                          description: r.isLatestStable ? 'Latest stable' : r.publishedAt
+                        }))}
+                      />
+                    </div>
+                  )}
+                  {(inspection?.vodka?.runtimes || []).length > 0 && (
+                    <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 8 }}>
+                      Runtimes: {(inspection?.vodka?.runtimes || []).map((r) => `${r.name} ${r.present ? 'ready' : 'missing'}`).join(' · ')}
+                    </div>
+                  )}
+                  {(inspection?.vodka?.mods || []).map((mod) => (
+                    <div key={mod.path} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginTop: 4 }}>
+                      <span>{mod.name}</span>
+                      <button
+                        type="button"
+                        className="btn"
+                        onClick={() =>
+                          runAction('vodka-mod', async () => {
+                            await window.lightLauncher.vodkaToggleMod(mod.path, !mod.enabled);
+                            await onRefresh(true);
+                          })
+                        }
+                      >
+                        {mod.enabled ? 'Disable' : 'Enable'}
+                      </button>
+                    </div>
+                  ))}
                 </section>
 
                 {/* DARNER SECTION */}

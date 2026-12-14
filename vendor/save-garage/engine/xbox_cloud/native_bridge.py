@@ -3,14 +3,16 @@
 
 Windows only. windows/launch_xbox_app_broker.ps1 starts windows/native_storage_broker.ps1 inside the Xbox app's package
 (Invoke-CommandInDesktopPackage), where the Xbox app's own sign-in can sign requests. The broker:
-- runs as the signed-in Windows user, never elevated, and installs or downloads nothing;
-- signs and sends only GETs of this account's Title Hub history (to find GTA VI) and requests under GTA VI's own
-  Connected Storage for this account (titlestorage.xboxlive.com/connectedstorage/users/xuid(<you>)/scids/<GTA VI>);
+- runs as the signed-in Windows user and never asks for elevation (it is elevated only when Save Garage itself was
+  started with Run as administrator), and installs or downloads nothing;
+- signs and sends only GETs of this account's Title Hub history and of GTA VI's own Title Hub entry (to find GTA VI),
+  and requests under GTA VI's own Connected Storage for this account (titlestorage.xboxlive.com/connectedstorage/users/xuid(<you>)/scids/<GTA VI>);
 - talks to this process over a named pipe only this Windows user can open, and exits when the pipe closes, or after a
   minute if nothing connects. No token, cookie or password is written anywhere or passed to this process."""
 import io
 import json
 import os
+from os.path import expanduser
 from pathlib import Path
 import re
 import shutil
@@ -19,7 +21,7 @@ import sys
 import time
 import uuid
 
-from .common import ToolError, read_json, require_gta6, target_metadata
+from .common import LinkLost, ToolError, read_json, require_gta6, target_metadata
 from .errors import CodedError, broker_detail, broker_init
 
 CREATE_NO_WINDOW = 0x08000000
@@ -275,13 +277,234 @@ def run_launcher(command, timeout, notes=None):
     return subprocess.run(command, capture_output=True, timeout=timeout, creationflags=CREATE_NO_WINDOW)
 
 
+# 1.57.0 (#264: KarmaNyx and AsWePass got past "network failure (OSError)" by running Save Garage as administrator). A
+# failure's details say whether Save Garage runs elevated, and when the link to the broker fails, what became of the
+# broker: how long the link had sat unused, and whether the broker ended itself (its state file says so, with what it
+# threw) or its process ended without a word (closed from outside, or crashed). A process at the person's own level
+# (the Xbox app, a game booster, a cleanup tool) can end a broker that isn't elevated, never one that is.
+TOKEN_QUERY = 0x0008
+TOKEN_ELEVATION = 20
+PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+STILL_ACTIVE = 259
+ERROR_ACCESS_DENIED = 5
+ERROR_INVALID_PARAMETER = 87
+
+
+def elevated():
+    """True when Save Garage runs elevated (Run as administrator), False when it doesn't, None when it can't tell (not
+    Windows, or Windows wouldn't say)."""
+    if os.name != 'nt':
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+        k = ctypes.WinDLL('kernel32', use_last_error=True)
+        a = ctypes.WinDLL('advapi32', use_last_error=True)
+        k.GetCurrentProcess.argtypes = []
+        k.GetCurrentProcess.restype = wintypes.HANDLE
+        k.CloseHandle.argtypes = [wintypes.HANDLE]
+        k.CloseHandle.restype = wintypes.BOOL
+        a.OpenProcessToken.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE)]
+        a.OpenProcessToken.restype = wintypes.BOOL
+        a.GetTokenInformation.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD,
+                                          ctypes.POINTER(wintypes.DWORD)]
+        a.GetTokenInformation.restype = wintypes.BOOL
+        token = wintypes.HANDLE()
+        if not a.OpenProcessToken(k.GetCurrentProcess(), TOKEN_QUERY, ctypes.byref(token)):
+            return None
+        try:
+            value, size = wintypes.DWORD(0), wintypes.DWORD(0)
+            if not a.GetTokenInformation(token, TOKEN_ELEVATION, ctypes.byref(value), ctypes.sizeof(value), ctypes.byref(size)):
+                return None
+            return bool(value.value)
+        finally:
+            k.CloseHandle(token)
+    except Exception:           # no ctypes.WinDLL, a refused call: it can't tell
+        return None
+
+
+def admin_line(broker=None):
+    """The job log's line for a failed Xbox job on Windows (ui/app.js reads "Save Garage as administrator: yes"), with
+    the broker's own answer when it gave one (its state file's 'elevated')."""
+    words = {True: 'yes', False: 'no'}
+    line = 'Save Garage as administrator: ' + words.get(elevated(), 'unknown')
+    own = (getattr(broker, 'state', None) or {}).get('elevated')
+    if isinstance(own, bool):
+        line += '; Xbox app link as administrator: ' + words[own]
+    return line
+
+
+def process_state(pid):
+    """'running', 'ended' or None (can't tell) for the broker's process, by the id its state file gave. A process Save
+    Garage may not look at is 'out of reach' (it runs elevated, or as someone else). An id Windows gave to another
+    program since is 'ended'."""
+    if os.name != 'nt' or not isinstance(pid, int) or pid <= 0:
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+        k = ctypes.WinDLL('kernel32', use_last_error=True)
+        k.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        k.OpenProcess.restype = wintypes.HANDLE
+        k.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+        k.GetExitCodeProcess.restype = wintypes.BOOL
+        k.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
+        k.QueryFullProcessImageNameW.restype = wintypes.BOOL
+        k.CloseHandle.argtypes = [wintypes.HANDLE]
+        k.CloseHandle.restype = wintypes.BOOL
+        handle = k.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+        if not handle:
+            err = ctypes.get_last_error()
+            return 'ended' if err == ERROR_INVALID_PARAMETER else 'out of reach' if err == ERROR_ACCESS_DENIED else None
+        try:
+            code = wintypes.DWORD(0)
+            if not k.GetExitCodeProcess(handle, ctypes.byref(code)):
+                return None
+            if code.value != STILL_ACTIVE:
+                return 'ended'
+            name, size = ctypes.create_unicode_buffer(1024), wintypes.DWORD(1024)
+            if k.QueryFullProcessImageNameW(handle, 0, name, ctypes.byref(size)) and \
+                    not name.value.lower().endswith('powershell.exe'):
+                return 'ended'
+            return 'running'
+        finally:
+            k.CloseHandle(handle)
+    except Exception:
+        return None
+
+
+LOSS_GRACE = 0.5
+# what a lost link says about the broker's process (process_state), for the log
+PROCESS_WORDS = {'ended': 'the broker\'s process ended without finishing (closed from outside, or crashed)',
+                 'running': 'the broker\'s process is still running', 'out of reach': 'the broker\'s process is out of reach'}
+
+
 # broker failures that, on Windows on ARM, may well be the processor: the sign-in library didn't load or never answered
-ARM_SUSPECT = ('xbox_app_missing', 'xbox_gaming_services', 'xbox_broker_failed', 'xbox_broker_timeout')
+ARM_SUSPECT = ('xbox_app_missing', 'xbox_helper_failed', 'xbox_gaming_services', 'xbox_broker_failed', 'xbox_broker_timeout')
+
+
+# 1.60.0 (GitHub #376, 1.59.5): a launcher that failed was always xbox_app_missing ("The Xbox app is missing"), even with the
+# Xbox app installed and signed in, and what the launcher said was thrown away. Now the Xbox app is looked up first, for
+# this Windows user, the way Windows itself keeps it (GetPackagesByPackageFamily): only an Xbox app that isn't there is
+# xbox_app_missing. Any other failure is xbox_helper_failed (security software or a policy that stopped the helper is the
+# usual cause), and the launcher's own words go in the details, without the user's name or folders.
+XBOX_APP_FAMILY = 'Microsoft.GamingApp_8wekyb3d8bbwe'
+ERROR_INSUFFICIENT_BUFFER = 122
+HELPER_TEXT = 200
+HELPER_TEXT_RECORD = 500     # the launcher's own error record: code first, then Windows' message
+
+
+def xbox_app_installed():
+    """True when the Xbox app (Microsoft.GamingApp) is installed for this Windows user, False when it isn't, None when it
+    can't tell (not Windows, or Windows wouldn't say). Asked with no buffer: Windows answers ERROR_INSUFFICIENT_BUFFER and
+    the count when there is a package, and success with a count of 0 when there is none."""
+    if os.name != 'nt':
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+        k = ctypes.WinDLL('kernel32', use_last_error=True)
+        k.GetPackagesByPackageFamily.argtypes = [wintypes.LPCWSTR, ctypes.POINTER(ctypes.c_uint32), ctypes.c_void_p,
+                                                 ctypes.POINTER(ctypes.c_uint32), ctypes.c_void_p]
+        k.GetPackagesByPackageFamily.restype = ctypes.c_long
+        count, length = ctypes.c_uint32(0), ctypes.c_uint32(0)
+        rc = k.GetPackagesByPackageFamily(XBOX_APP_FAMILY, ctypes.byref(count), None, ctypes.byref(length), None)
+        if rc in (0, ERROR_INSUFFICIENT_BUFFER):
+            return count.value > 0
+        return None
+    except Exception:           # no ctypes.WinDLL, a Windows without the call, a refused call: it can't tell
+        return None
+
+
+def scrub_helper(text, limit=HELPER_TEXT):
+    """What the launcher (or Windows) said, for Show details: one line, PowerShell's position lines left out, no user name
+    or home folder, no long opaque string (a token would be one), at most `limit` characters."""
+    s = str(text or '')
+    if s.lstrip().startswith('#< CLIXML'):       # PowerShell's serialized error stream: its error strings only
+        s = '\n'.join(re.findall(r'<S S="Error">(.*?)</S>', s, re.S)).replace('_x000D__x000A_', '\n')
+        s = s.replace('&lt;', '<').replace('&gt;', '>').replace('&quot;', '"').replace('&amp;', '&')
+    lines = []
+    for line in s.splitlines():
+        line = line.strip()
+        if not line or re.fullmatch(r'\+?\s*~+', line) or re.match(r'At .*:\d+ char:\d+$', line):
+            continue
+        if line.startswith('+'):                # the command PowerShell echoes under its error, and its category
+            m = re.match(r'\+\s*FullyQualifiedErrorId\s*:\s*([^,]+)', line)
+            if m:                               # the error's own id, without the command's class name after it
+                lines.append('error id ' + m.group(1).strip())
+            continue
+        lines.append(line)
+    s = ' / '.join(lines)
+    for home in {expanduser('~'), os.environ.get('USERPROFILE') or ''}:
+        if len(home) > 3:
+            s = re.sub(re.escape(home), '~', s, flags=re.I)
+    s = re.sub(r'(?i)([A-Z]:[\\/]+(?:Users|Documents and Settings)[\\/]+)(?:[^\\/\r\n"\']+(?=[\\/])|[^\\/\s"\']+)',
+               r'\1<user>', s)        # a user name may hold a space: up to the next separator when one follows
+    user = os.environ.get('USERNAME') or ''
+    if len(user) > 2:
+        s = re.sub(r'(?i)(?<![A-Za-z0-9])' + re.escape(user) + r'(?![A-Za-z0-9])', '<user>', s)
+    s = re.sub(r'https?://\S+|[A-Za-z0-9_+/=-]{48,}', '[redacted]', s)
+    s = re.sub(r'\s+', ' ', s).strip()
+    return s if len(s) <= limit else s[:limit - 3] + '...'
+
+
+def decode_output(raw):
+    """A launcher's captured output as text: Windows PowerShell writes it in the console's code page."""
+    if not raw:
+        return ''
+    if isinstance(raw, str):
+        return raw
+    for codec in ('utf-8', 'oem', 'mbcs'):
+        try:
+            return raw.decode(codec)
+        except (UnicodeDecodeError, LookupError):
+            continue
+    return raw.decode('latin-1')
+
+
+def launcher_said(launched, ready):
+    """The launcher's own words for a start that failed, scrubbed: its error record (the launcher writes what it caught
+    into the state file, whichever way it was started), else what it wrote to its error output, else ''."""
+    try:
+        record = read_json(ready)
+    except (OSError, ValueError):
+        record = None
+    if isinstance(record, dict) and record.get('launcherError'):
+        # 1.61.0 (GitHub #376): the error code and id go first and the message gets more room, so a long Windows
+        # message can't push the code off the end of Show details
+        extra = [str(record[k]) for k in ('hresult', 'errorId') if record.get(k)]
+        return scrub_helper(('[' + ', '.join(extra) + '] ' if extra else '') + str(record['launcherError']),
+                            limit=HELPER_TEXT_RECORD)
+    for name in ('stderr', 'stdout'):
+        text = scrub_helper(decode_output(getattr(launched, name, None)))
+        if text:
+            return text
+    return ''
+
+
+def helper_error(what, said, blocked=False):
+    """xbox_app_missing when the Xbox app isn't installed for this Windows user, else xbox_helper_failed: what failed,
+    whether the Xbox app is installed, and the launcher's (or Windows') own words."""
+    installed = xbox_app_installed()
+    word = {True: 'yes', False: 'no'}.get(installed, 'unknown')
+    code = 'xbox_app_missing' if installed is False else 'xbox_helper_failed'
+    err = CodedError(code, '%s; Xbox app installed: %s%s' % (what, word, ': ' + said if said else ''))
+    err.blocked = blocked and code == 'xbox_helper_failed'
+    return err
+
+
+def link_kind(exc):
+    """An exception's class with its errno and Windows error number, for the log: never its message."""
+    parts = [type(exc).__name__]
+    for name in ('errno', 'winerror'):
+        value = getattr(exc, name, None)
+        if isinstance(value, int):
+            parts.append('%s %d' % (name, value))
+    return ', '.join(parts)
 
 
 class NativeBroker:
     def __init__(self, target=None, *, data_dir, scripts_dir):
-        from .common import write_json
         if target:
             self.target = require_gta6(target_metadata(target))
             if not self.target['xuid']:
@@ -291,12 +514,26 @@ class NativeBroker:
         script = Path(scripts_dir) / 'launch_xbox_app_broker.ps1'
         if os.name != 'nt' or not script.is_file():
             raise ToolError('xbox_windows_required')
+        self.script, self.data_dir = script, Path(data_dir)
         self.stream = None
         self.state = {}
         self.launch_notes = []
-        clear_stale_sessions(Path(data_dir) / 'broker')
-        self.job = Path(data_dir) / 'broker' / uuid.uuid4().hex
+        self.job = None
+        self.dropped = False            # the link failed (drop): the next request starts a new broker (restart)
+        self.restarts = 0
+        self.pid = None                 # the broker's process id and when the link last carried an answer (loss_note)
+        self.used = None
+        self._launch()
+
+    def _launch(self):
+        """Starts the broker process for self.target and connects to it (a new session folder and pipe each time)."""
+        from .common import write_json
+        self.launch_notes = []
+        self.pid = self.used = None     # this broker's, never the last one's (loss_note)
+        clear_stale_sessions(self.data_dir / 'broker')
+        self.job = self.data_dir / 'broker' / uuid.uuid4().hex
         self.job.mkdir(parents=True)
+        script = self.script
         try:
             metadata, ready = self.job / 'target.json', self.job / 'state.json'
             write_json(metadata, self.target)
@@ -308,22 +545,54 @@ class NativeBroker:
                 raise CodedError('xbox_broker_timeout', 'The Xbox app broker launcher did not finish in 30 s') from None
             except LauncherStarted as e:
                 raise CodedError('xbox_broker_failed', 'The ARM64 Xbox app broker launcher started, then ' + str(e)) from None
+            except OSError as e:
+                # Windows wouldn't start PowerShell for the launcher at all (an antivirus or a policy, most often "Access
+                # is denied"): never an internal error, whose PermissionError the page once read as a Linux one (#376)
+                raise helper_error('Windows did not start the Xbox app helper (%s)' % link_kind(e),
+                                   scrub_helper(e.strerror or ''), blocked=True) from None
             if launched.returncode:
-                # Invoke-CommandInDesktopPackage fails when the Xbox app (Microsoft.GamingApp) isn't installed for
-                # this Windows user, or is too old to host the broker.
-                raise CodedError('xbox_app_missing', 'Could not start the native Xbox package-context broker (exit '
-                                 + str(launched.returncode) + ')')
+                # Invoke-CommandInDesktopPackage failed: the Xbox app (Microsoft.GamingApp) isn't installed for this
+                # Windows user (xbox_app_missing), or the helper was stopped from starting inside it (xbox_helper_failed)
+                raise helper_error('The Xbox app helper did not start (exit %d)' % launched.returncode,
+                                   launcher_said(launched, ready))
             self._connect(ready)
         except CodedError as e:
             self.close()
             machine = native_machine()
             if self.launch_notes:
                 e.detail = (e.detail + ' / ' + '; '.join(self.launch_notes))[:1500]
-            if machine == 'ARM64' and e.code in ARM_SUSPECT:
+            if machine == 'ARM64' and e.code in ARM_SUSPECT and not getattr(e, 'blocked', False):
                 raise CodedError('xbox_windows_arm', e.detail + ' (' + e.code + ', Windows on ARM)') from None
             raise
         except BaseException:
             self.close()
+            raise
+        self.dropped = False
+
+    def drop(self):
+        """The link to the broker failed (1.57.0, #264): let it go without the close command (nothing may be listening),
+        remove its session folder, and mark it so the next request starts a new one (restart). A broker that is still
+        running exits when its pipe closes."""
+        stream, self.stream = self.stream, None
+        if stream is not None:
+            try:
+                stream.close()
+            except (OSError, ValueError):
+                pass
+        if getattr(self, 'job', None) is not None:
+            shutil.rmtree(self.job, ignore_errors=True)
+        self.dropped = True
+
+    def restart(self):
+        """A new broker for the same account and game, in place of one whose link failed: the same checks as the first
+        start (a different account in the Xbox app is xbox_account_changed). Raises the start's own error."""
+        if not self.dropped:
+            self.drop()
+        self.restarts += 1
+        try:
+            self._launch()
+        except BaseException:
+            self.dropped = True         # still to be started again: a later request (giving the lock back) tries once more
             raise
 
     def _connect(self, ready):
@@ -337,14 +606,23 @@ class NativeBroker:
             if state.get('errorType'):
                 raise CodedError(broker_init(state), broker_detail(state))
             if state.get('ready'):
+                pid = state.get('pid')
+                self.pid = pid if isinstance(pid, int) and not isinstance(pid, bool) and pid > 0 else None
                 # Connect first, so a refusal below can tell the broker to stop rather than leave it waiting.
-                raw = open('\\\\.\\pipe\\' + self.pipe_name, 'r+b', buffering=0)
+                # 1.57.0: a pipe that isn't there (the broker stopped right after it said ready) is the broker's
+                # failure, which start() tries once more, never an unnamed FileNotFoundError
+                try:
+                    raw = open('\\\\.\\pipe\\' + self.pipe_name, 'r+b', buffering=0)
+                except OSError as e:
+                    raise CodedError('xbox_broker_failed', 'Could not open the broker pipe (%s)%s'
+                                     % (link_kind(e), self.loss_note())) from None
                 self.stream = io.BufferedRWPair(raw, raw, 65536)
                 if ((self.target['xuid'] and state.get('xuid') != self.target['xuid']) or not state.get('server_profile_verified')
                         or not re.fullmatch(r'\d{1,20}', str(state.get('xuid', '')))):
                     raise CodedError('xbox_account_changed', 'Native broker account/profile mismatch')
                 self.target['xuid'] = state['xuid']
                 self.state = state
+                self.used = time.monotonic()
                 return
             time.sleep(0.1)
         raise CodedError('xbox_broker_timeout', 'Native broker startup timed out; no app login state inferred')
@@ -353,17 +631,67 @@ class NativeBroker:
         if self.stream is None:
             raise ToolError('Native broker connection is closed')
         raw = json.dumps(payload, ensure_ascii=True, separators=(',', ':')).encode() + b'\n'
-        self.stream.write(raw)
-        self.stream.flush()
-        line = self.stream.readline()
+        # 1.57.0 (#264, bacon.24): a broker that stopped makes the write fail (on Windows a pipe whose other end closed
+        # gives a bare OSError, errno 22): the request never left. A failure after it, or no answer, may follow a request
+        # the broker did send. Transport tells the two apart (LinkLost.sent) and starts a new broker.
+        try:
+            self.stream.write(raw)
+            self.stream.flush()
+        except (OSError, ValueError) as exc:
+            raise LinkLost(link_kind(exc) + self.loss_note(), sent=False) from None
+        try:
+            line = self.stream.readline()
+        except (OSError, ValueError) as exc:
+            raise LinkLost(link_kind(exc) + self.loss_note(), sent=True) from None
         if not line:
-            raise ToolError('Native broker disconnected; inspect the upload journal before retrying')
-        result = json.loads(line)
+            raise LinkLost('the broker closed the pipe' + self.loss_note(), sent=True)
+        try:
+            result = json.loads(line)
+        except ValueError:
+            raise LinkLost('an unreadable answer', sent=True) from None
+        self.used = time.monotonic()
         if result.get('native_error'):
+            # the broker's WebException.Status and socket error number (1.57.0) say how the connection failed in any
+            # Windows language; its message is translated
+            extra = ''.join(' [%s %s]' % (name, re.sub(r'[^A-Za-z0-9-]', '', str(result[key]))[:40])
+                            for key, name in (('web_status', 'web'), ('socket_error', 'socket')) if result.get(key) not in (None, ''))
             raise ToolError('Native request failed: ' + str(result.get('hresult')) + ' / ' +
                             str(result.get('stage')) + ' / ' + str(result.get('native_error')) + ' / ' +
-                            str(result.get('diagnostic', '')))
+                            str(result.get('diagnostic', '')) + extra)
         return result
+
+    def loss_note(self):
+        """What became of the broker whose link just failed (1.57.0, #264), as '; '-led parts for LinkLost's kind: how long
+        the link had sat unused, and whether the broker ended itself (its state file is complete: what it threw, at which
+        line) or its process ended without a word, or still runs. Never an account, a path or a message."""
+        parts = []
+        used = getattr(self, 'used', None)
+        if used is not None:
+            parts.append('unused for %d s' % max(0, time.monotonic() - used))
+        job, pid = getattr(self, 'job', None), getattr(self, 'pid', None)
+
+        def finished():
+            try:
+                state = read_json(Path(job) / 'state.json') if job is not None else None
+            except (OSError, ValueError):
+                return None
+            return state if isinstance(state, dict) and state.get('complete') else None
+        state, proc = finished(), None
+        if state is None:
+            proc = process_state(pid)
+            if proc == 'running':       # a broker that is stopping closes its pipe a moment before it writes its state
+                time.sleep(LOSS_GRACE)
+                state = finished()
+                proc = process_state(pid) if state is None else None
+        if state is not None:
+            what = ' '.join(re.sub(r'[^A-Za-z0-9.]', '', str(state[k]))[:80] for k in ('errorType', 'hresult') if state.get(k))
+            line = re.sub(r'[^0-9]', '', str(state.get('errorLine') or ''))[:6]
+            if line:
+                what += ' at line ' + line
+            parts.append('the broker ended itself' + (' (%s)' % what.strip() if what.strip() else ', with no error'))
+        elif PROCESS_WORDS.get(proc):
+            parts.append(PROCESS_WORDS[proc])
+        return ''.join('; ' + p for p in parts)
 
     def close(self):
         if self.stream:
@@ -373,9 +701,10 @@ class NativeBroker:
                 pass
             try:
                 self.stream.close()
-            except OSError:
+            except (OSError, ValueError):
                 pass
             self.stream = None
+        self.dropped = False            # closed on purpose: not started again
         # target.json and state.json hold the account's XUID and gamertag: they go with the session.
         if getattr(self, 'job', None) is not None:
             shutil.rmtree(self.job, ignore_errors=True)
@@ -395,7 +724,9 @@ class NativeIdentity:
         self.token = self
 
     def validate(self):
-        if self.broker.stream is None or not self.broker.state.get('server_profile_verified'):
+        # a broker whose link failed (dropped) is started again by the next request (Transport, 1.57.0)
+        if (self.broker.stream is None and not getattr(self.broker, 'dropped', False)) \
+                or not self.broker.state.get('server_profile_verified'):
             raise ToolError('Native broker session is not authenticated')
 
     def authorization_header(self):

@@ -2,7 +2,7 @@ export type ConsolePreset = 'series-x' | 'series-s';
 export type GpuVendor = 'nvidia' | 'amd' | 'intel' | 'unknown';
 export type ReleaseChannel = 'stable' | 'experimental';
 export type NavTab = 'play' | 'mods' | 'saves' | 'save-garage' | 'settings' | 'log' | 'crash';
-export type RuntimeId = 'larpcity' | 'larp-amd' | 'darner';
+export type RuntimeId = 'larpcity' | 'larp-amd' | 'darner' | 'vodka';
 
 export interface RuntimeReleaseOption {
   tagName: string;
@@ -44,7 +44,7 @@ export interface DiscoveredSaveSlot {
 
 export interface SaveSourceInfo {
   id: string;
-  runtime: 'larpcity' | 'larp-amd' | 'darner' | 'xbox-cloud' | 'ps5-console' | 'custom' | 'manual';
+  runtime: 'larpcity' | 'larp-amd' | 'darner' | 'vodka' | 'xbox-cloud' | 'ps5-console' | 'custom' | 'manual';
   runtimeLabel: string;
   buildLabel: string;
   profileLabel?: string;
@@ -72,7 +72,43 @@ export interface LauncherSettings {
   larpDir: string;
   larpAmdDir: string;
   darnerDir: string;
+  vodkaDir: string;
   activeRuntime: RuntimeId;
+  vodkaConsole: ConsolePreset;
+  vodkaFrameRate: string;
+  vodkaResolution: string;
+  vodkaDisplayMode: string;
+  vodkaPrepareMode: 'full' | 'balanced' | 'fast';
+  vodkaSubrenderWorkers: number;
+  vodkaLazyPipelines: boolean;
+  vodkaPerfOverlay: boolean;
+  vodkaHidePipelineBanner: boolean;
+  vodkaUltrawide: boolean;
+  vodkaAllowTearing: boolean;
+  vodkaVsync: boolean;
+  vodkaAsyncCompute: boolean;
+  vodkaWeatherFix: boolean;
+  vodkaGpuCrashDiagnostics: boolean;
+  vodkaRt: string;
+  vodkaDsInput: 'auto' | 'native' | 'sdl';
+  vodkaDsTriggers: boolean;
+  vodkaDsTriggerStrength: string;
+  vodkaDsLightbar: string;
+  vodkaDsHaptics: boolean;
+  vodkaUseMfgUnlocker: boolean;
+  vodkaGameLanguage: string;
+  vodkaDisableNativeMods: boolean;
+  vodkaRayReconstruction: string;
+  vodkaMotionBlur: string;
+  vodkaDepthOfField: string;
+  vodkaVignette: string;
+  vodkaAimVignette: string;
+  vodkaDarkEdges: string;
+  vodkaHeatHaze: string;
+  vodkaFirstPersonFov: string;
+  vodkaFrameWarp: string;
+  vodkaPanelScale: string;
+  vodkaUpscalerSharpening: string;
   versionsRootDir: string;
   downloadCacheDir: string;
   backupDir: string;

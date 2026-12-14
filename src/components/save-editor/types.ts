@@ -8,6 +8,7 @@ export type EditorSection =
   | 'wardrobe'
   | 'completion'
   | 'trophies'
+  | 'missions'
   | 'inspector'
   | 'console'
   | 'backups';
@@ -273,6 +274,13 @@ export interface WorldData {
   } | null;
   radio?: {
     stations?: Array<{ id: string; name: string; locked: number; talk?: boolean }>;
+  } | null;
+  news?: {
+    articles: number;
+    unread: number;
+    canMarkRead?: boolean;
+    problem?: string;
+    risk?: string;
   } | null;
   contacts?: {
     contacts: number;

@@ -144,6 +144,17 @@ export default function App() {
         }
         return;
       }
+      if (activeRt === 'vodka') {
+        if (inspected?.vodka?.updateAvailable) {
+          if (!silent) {
+            pushToast(`VODKA ${inspected.vodka.latestVersion || 'update'} is available.`, 'info', 'VODKA Update Available');
+            setRuntimeManagerOpen(true);
+          }
+        } else if (!silent) {
+          pushToast('VODKA runtime is up to date.', 'success');
+        }
+        return;
+      }
       if (activeRt === 'larp-amd') {
         if (inspected?.larpAmd?.updateAvailable) {
           if (!silent) {
@@ -276,7 +287,9 @@ export default function App() {
             ? runtimeInspection?.darner.status.installDir || state.settings.darnerDir || state.settings.larpDir
             : activeRt === 'larp-amd'
               ? runtimeInspection?.larpAmd?.installDir || state.settings.larpAmdDir || state.settings.larpDir
-              : state.settings.larpDir;
+              : activeRt === 'vodka'
+                ? runtimeInspection?.vodka?.installDir || state.settings.vodkaDir || state.settings.larpDir
+                : state.settings.larpDir;
         await window.lightLauncher.openPath(target);
       } else if (kind === 'saves') {
         const res = await window.lightLauncher.listSaves();
@@ -309,7 +322,7 @@ export default function App() {
     if (runtime === (state.settings.activeRuntime || 'larpcity')) return;
     await updateSettings({ activeRuntime: runtime });
     await refreshRuntimeInspection();
-    const label = runtime === 'darner' ? 'Darner' : runtime === 'larp-amd' ? 'LarpCity AMD' : 'LarpCity';
+    const label = runtime === 'darner' ? 'Darner' : runtime === 'larp-amd' ? 'LarpCity AMD' : runtime === 'vodka' ? 'VODKA' : 'LarpCity';
     pushToast(`Switched active runtime to ${label}.`, 'success');
   };
 
@@ -347,6 +360,34 @@ export default function App() {
         pushToast('Launching GTA VI via Darner...', 'info');
       } catch (e) {
         pushToast(e instanceof Error ? e.message : String(e), 'error', 'Darner Launch Failed');
+      }
+      return;
+    }
+
+    if (activeRt === 'vodka') {
+      const vodka = runtimeInspection?.vodka;
+      if (!vodka?.installed || !vodka?.valid || vodka?.updateAvailable) {
+        setRuntimeBusy(true);
+        try {
+          const res = await window.lightLauncher.vodkaInstall(vodka?.latestVersion || undefined);
+          pushToast(
+            `${vodka?.installed ? 'Updated' : 'Installed'} VODKA ${res.version}. Press Play when you want to start the game.`,
+            'success',
+            vodka?.installed ? 'VODKA Updated' : 'VODKA Ready'
+          );
+          await refreshState();
+          await refreshRuntimeInspection();
+        } catch (e) {
+          pushToast(e instanceof Error ? e.message : String(e), 'error', 'VODKA Install Failed');
+        } finally {
+          setRuntimeBusy(false);
+        }
+        return;
+      }
+      try {
+        await window.lightLauncher.launchGame(false);
+      } catch (e) {
+        pushToast(e instanceof Error ? e.message : String(e), 'error', 'VODKA Launch Failed');
       }
       return;
     }

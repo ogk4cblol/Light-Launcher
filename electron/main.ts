@@ -3,7 +3,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { execFile } from 'child_process';
-import { ConfigManager, readLarpOptionsIni, writeLarpGameDirTxt, writeLarpOptionsIni } from './services/config';
+import { ConfigManager, readLarpOptionsIni, updateLarpPictureSettings, writeLarpGameDirTxt, writeLarpOptionsIni } from './services/config';
 import { detectHardware } from './services/hardware';
 import { autoDetectDirectories, validateGameDirectory } from './services/gameValidator';
 import { buildReleaseCatalog, fetchGitHubReleases, fetchGitHubTags, resolveInstallPlan } from './services/releaseResolver';
@@ -42,6 +42,16 @@ import {
 } from './services/saveDiscovery';
 import { LauncherUpdater } from './services/launcherUpdater';
 import { DiagnosticsService } from './services/diagnostics';
+import {
+  VodkaManager,
+  checkVodkaPcSetup,
+  defaultVodkaDir,
+  importLarpCitySavesIntoVodka,
+  inspectVodka,
+  installVodkaRelease,
+  toggleVodkaMod,
+  validateVodkaInstallation
+} from './services/vodkaManager';
 import { HardwareInfo, LauncherSettings, LauncherStateSnapshot } from './services/types';
 
 let mainWindow: BrowserWindow | null = null;
@@ -50,6 +60,17 @@ let diagnostics: DiagnosticsService;
 let downloadManager: DownloadManager;
 let larpManager: LarpManager;
 let darnerManager: DarnerManager;
+let vodkaManager: VodkaManager;
+let runtimeInstallBusy = 0;
+
+async function duringRuntimeInstall<T>(work: () => Promise<T>): Promise<T> {
+  runtimeInstallBusy += 1;
+  try {
+    return await work();
+  } finally {
+    runtimeInstallBusy = Math.max(0, runtimeInstallBusy - 1);
+  }
+}
 let menyooManager: MenyooManager;
 let saveGarageManager: SaveGarageManager;
 let launcherUpdater: LauncherUpdater;
@@ -100,11 +121,17 @@ async function buildStateSnapshot(): Promise<LauncherStateSnapshot> {
     settings,
     hardware,
     gameValidation,
-    runtimeValid: runtimeCheck.valid,
-    runtimeVersion: runtimeCheck.version,
-    runtimeMissingFiles: runtimeCheck.missingFiles,
-    gameRunning: larpManager.isGameRunning() || darnerManager.isRunning(),
-    gameLaunching: larpManager.isLaunching(),
+    runtimeValid: settings.activeRuntime === 'vodka'
+      ? validateVodkaInstallation(defaultVodkaDir(settings)).valid
+      : runtimeCheck.valid,
+    runtimeVersion: settings.activeRuntime === 'vodka'
+      ? validateVodkaInstallation(defaultVodkaDir(settings)).version
+      : runtimeCheck.version,
+    runtimeMissingFiles: settings.activeRuntime === 'vodka'
+      ? validateVodkaInstallation(defaultVodkaDir(settings)).missingFiles
+      : runtimeCheck.missingFiles,
+    gameRunning: larpManager.isGameRunning() || darnerManager.isRunning() || vodkaManager.isRunning(),
+    gameLaunching: larpManager.isLaunching() || vodkaManager.isLaunching(),
     playtime: configManager.getPlaytime(),
     menyoo,
     activeDownloads: downloadManager.getTasks()
@@ -194,6 +221,59 @@ function registerIpcHandlers(): void {
       if (patch.frameRate || patch.streamBudget) {
         writeLarpOptionsIni(updated.larpDir, updated.frameRate, updated.streamBudget);
       }
+      if (
+        patch.resolution || patch.upscaler || patch.upscalerMode || patch.frameGeneration ||
+        patch.frameGenerator || patch.reflex || patch.hdr || patch.textureDetail ||
+        patch.vodkaDisplayMode || patch.vodkaRayReconstruction || patch.vodkaMotionBlur ||
+        patch.vodkaDepthOfField || patch.vodkaVignette || patch.vodkaAimVignette ||
+        patch.vodkaDarkEdges || patch.vodkaHeatHaze || patch.vodkaFirstPersonFov ||
+        patch.vodkaFrameWarp || patch.vodkaPanelScale || patch.vodkaUpscalerSharpening
+      ) {
+        updateLarpPictureSettings(updated.larpDir, {
+          resolution: updated.resolution,
+          upscaler: updated.upscaler,
+          upscaler_mode: updated.upscalerMode,
+          frame_generation: updated.frameGeneration,
+          frame_generator: updated.frameGenerator,
+          reflex: updated.reflex,
+          hdr: updated.hdr,
+          texture_detail: updated.textureDetail,
+          display_mode: updated.vodkaDisplayMode,
+          ray_reconstruction: updated.vodkaRayReconstruction,
+          motion_blur: updated.vodkaMotionBlur,
+          depth_of_field: updated.vodkaDepthOfField,
+          vignette: updated.vodkaVignette,
+          aim_vignette: updated.vodkaAimVignette,
+          dark_edges: updated.vodkaDarkEdges,
+          heat_haze: updated.vodkaHeatHaze,
+          first_person_fov: updated.vodkaFirstPersonFov,
+          frame_warp: updated.vodkaFrameWarp,
+          panel_scale: updated.vodkaPanelScale,
+          upscaler_sharpening: updated.vodkaUpscalerSharpening
+        });
+        if (updated.larpAmdDir) updateLarpPictureSettings(updated.larpAmdDir, {
+          resolution: updated.resolution,
+          upscaler: updated.upscaler,
+          upscaler_mode: updated.upscalerMode,
+          frame_generation: updated.frameGeneration,
+          frame_generator: updated.frameGenerator,
+          reflex: updated.reflex,
+          hdr: updated.hdr,
+          texture_detail: updated.textureDetail,
+          display_mode: updated.vodkaDisplayMode,
+          ray_reconstruction: updated.vodkaRayReconstruction,
+          motion_blur: updated.vodkaMotionBlur,
+          depth_of_field: updated.vodkaDepthOfField,
+          vignette: updated.vodkaVignette,
+          aim_vignette: updated.vodkaAimVignette,
+          dark_edges: updated.vodkaDarkEdges,
+          heat_haze: updated.vodkaHeatHaze,
+          first_person_fov: updated.vodkaFirstPersonFov,
+          frame_warp: updated.vodkaFrameWarp,
+          panel_scale: updated.vodkaPanelScale,
+          upscaler_sharpening: updated.vodkaUpscalerSharpening
+        });
+      }
       if (patch.gameDir) {
         writeLarpGameDirTxt(updated.larpDir, updated.gameDir);
       }
@@ -263,7 +343,38 @@ function registerIpcHandlers(): void {
 
   // Game Launch & Stop
   ipcMain.handle('game:launch', async (_e, withoutMods?: boolean) => {
+    if (runtimeInstallBusy > 0) throw new Error('A runtime update is still installing. The game was not started.');
     const rawSettings = configManager.getSettings();
+    if (rawSettings.activeRuntime === 'vodka') {
+      const hardware = await getHardware();
+      const detected = defaultVodkaDir(rawSettings);
+      if (detected && detected !== rawSettings.vodkaDir) configManager.updateSettings({ vodkaDir: detected });
+      vodkaManager.launch({
+        settings: { ...configManager.getSettings(), vodkaDir: detected },
+        gpuName: hardware.primaryGpu.name,
+        withoutMods: Boolean(withoutMods),
+        onLog: (line, level) => diagnostics.log('game', line, level || 'info'),
+        onStarted: () => {
+          configManager.startPlaySession();
+          if (rawSettings.minimizeOnPlay || rawSettings.vodkaConsole) {
+            if (rawSettings.minimizeOnPlay) mainWindow?.minimize();
+          }
+          notifyStateChanged();
+        },
+        onExited: (code, crashReport) => {
+          configManager.endPlaySession(rawSettings.vodkaConsole || 'series-s', validateVodkaInstallation(detected).version || 'vodka', code);
+          if (crashReport) {
+            diagnostics.recordCrash(crashReport);
+            diagnostics.log('runtime', `VODKA exited with code ${code}. Crash report saved.`, 'error');
+          } else {
+            diagnostics.log('game', 'GTA VI exited cleanly.', 'info');
+          }
+          notifyStateChanged();
+        }
+      });
+      notifyStateChanged();
+      return;
+    }
     const effectiveLarpDir =
       rawSettings.activeRuntime === 'larp-amd' && rawSettings.larpAmdDir
         ? rawSettings.larpAmdDir
@@ -313,6 +424,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('game:stop', () => {
     larpManager.stopGame();
+    vodkaManager.stop();
     diagnostics.log('game', 'User requested game termination.', 'warn');
     notifyStateChanged();
   });
@@ -354,6 +466,8 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle('runtime:install-plan', async (_e, targetVersion?: string) => {
+    runtimeInstallBusy += 1;
+    try {
     const s = configManager.getSettings();
     const hw = await getHardware();
     const gpuVendor = s.preferredGpuVendor === 'auto' ? hw.recommendedGpuBuild : s.preferredGpuVendor;
@@ -403,6 +517,9 @@ function registerIpcHandlers(): void {
     }
     notifyStateChanged();
     return manifest;
+    } finally {
+      runtimeInstallBusy = Math.max(0, runtimeInstallBusy - 1);
+    }
   });
 
   ipcMain.handle('runtime:install-local-zips', async (_e, zipPaths: string[]) => {
@@ -577,7 +694,8 @@ function registerIpcHandlers(): void {
       gameDir: s.gameDir,
       versionsRootDir: s.versionsRootDir,
       customSaveDir: s.customSaveDir,
-      saveEditorCustomDir: s.saveEditorCustomDir
+      saveEditorCustomDir: s.saveEditorCustomDir,
+      vodkaDir: s.vodkaDir
     });
     return {
       sources,
@@ -952,11 +1070,43 @@ function registerIpcHandlers(): void {
         gpuName: hw.primaryGpu.name,
         gpuVendor: hw.primaryGpu.vendor,
         osVersion: hw.osVersion
-      }
+      },
+      vodka: await inspectVodka(configManager.getSettings(), vodkaManager.isRunning())
     };
   });
 
+  ipcMain.handle('vodka:install', async (_e, tag?: string) => {
+    return duringRuntimeInstall(async () => {
+      const s = configManager.getSettings();
+      const res = await installVodkaRelease({ settings: s, downloads: downloadManager, tag });
+      configManager.updateSettings({ vodkaDir: res.installDir });
+      diagnostics.log('install', `Installed VODKA ${res.version} into ${res.installDir}.`);
+      notifyStateChanged();
+      return res;
+    });
+  });
+  ipcMain.handle('vodka:prepare-shaders', async () => {
+    const s = configManager.getSettings();
+    return vodkaManager.prepareShaders(s, (line) => diagnostics.log('runtime', line));
+  });
+  ipcMain.handle('vodka:pc-setup', () => checkVodkaPcSetup(configManager.getSettings()));
+  ipcMain.handle('vodka:import-saves', () => {
+    const s = configManager.getSettings();
+    return importLarpCitySavesIntoVodka(s.larpDir, s);
+  });
+  ipcMain.handle('vodka:toggle-mod', (_e, modPath: string, enabled: boolean) => {
+    const s = configManager.getSettings();
+    toggleVodkaMod(defaultVodkaDir(s), modPath, enabled);
+    return inspectVodka(configManager.getSettings(), vodkaManager.isRunning());
+  });
+  ipcMain.handle('vodka:open-mods', async () => {
+    const dir = path.join(defaultVodkaDir(configManager.getSettings()), 'mods');
+    fs.mkdirSync(dir, { recursive: true });
+    await shell.openPath(dir);
+  });
+
   ipcMain.handle('runtime:install-larp-amd', async (_e, targetVersion?: string) => {
+    return duringRuntimeInstall(async () => {
     const s = configManager.getSettings();
     const repo = s.larpAmdRepoSlug || 'iceboerg00/larp-amd';
     const fetched = await fetchGitHubReleases(repo, 5, true);
@@ -985,6 +1135,7 @@ function registerIpcHandlers(): void {
     configManager.updateSettings({ larpAmdDir: targetDir });
     notifyStateChanged();
     return manifest;
+    });
   });
 
   ipcMain.handle('larp-amd:uninstall-preview', () => {
@@ -1006,6 +1157,7 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle('darner:install', async (_e, opts?: { targetDir?: string; targetVersion?: string }) => {
+    return duringRuntimeInstall(async () => {
     const s = configManager.getSettings();
     const targetDir = opts?.targetDir || resolveDarnerInstallDir({ gameDir: s.gameDir, configuredDarnerDir: s.darnerDir });
     const manifest = await darnerManager.installOrUpdate({
@@ -1019,6 +1171,7 @@ function registerIpcHandlers(): void {
     configManager.updateSettings({ darnerDir: targetDir });
     notifyStateChanged();
     return manifest;
+    });
   });
 
   ipcMain.handle('darner:install-deps', async (_e, kind: 'fsr' | 'd3d12') => {
@@ -1053,6 +1206,7 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle('darner:launch', async () => {
+    if (runtimeInstallBusy > 0) throw new Error('A runtime update is still installing. The game was not started.');
     const s = configManager.getSettings();
     const status = await inspectDarnerInstallation({ gameDir: s.gameDir, configuredDarnerDir: s.darnerDir, larpDir: s.larpDir });
     if (!status.installed) throw new Error('Install Darner first before launching.');
@@ -1308,6 +1462,7 @@ app.whenReady().then(async () => {
   });
   larpManager = new LarpManager();
   darnerManager = new DarnerManager();
+  vodkaManager = new VodkaManager();
   menyooManager = new MenyooManager();
   saveGarageManager = new SaveGarageManager((msg, level) => {
     diagnostics.log('save', msg, level || 'info');

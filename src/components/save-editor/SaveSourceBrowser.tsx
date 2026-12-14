@@ -1,6 +1,5 @@
 import React, { useMemo, useState } from 'react';
 import {
-  Calendar,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
@@ -9,7 +8,6 @@ import {
   FolderPlus,
   Gamepad2,
   HardDrive,
-  Laptop,
   Pencil,
   RefreshCw,
   Search,
@@ -93,11 +91,15 @@ function formatBytesShort(bytes: number): string {
 
 function getReadableMissionTitle(slot: DiscoveredSaveSlot): string {
   if (slot.missionName && slot.missionName.trim()) {
-    return slot.isAutosave && !/^\(autosave\)/i.test(slot.missionName)
-      ? `(Autosave) ${slot.missionName}`
-      : slot.missionName;
+    return slot.missionName.replace(/^\(autosave\)\s*/i, '');
   }
-  return slot.displayName;
+  return slot.displayName.replace(/^\(autosave\)\s*/i, '');
+}
+
+function slotKindLabel(slot: DiscoveredSaveSlot): string {
+  if (slot.isAutosave) return 'Autosave';
+  if (typeof slot.slotIndex === 'number') return `Slot ${slot.slotIndex + 1}`;
+  return 'Manual';
 }
 
 export const SaveSourceBrowser: React.FC<SaveSourceBrowserProps> = ({
@@ -174,7 +176,6 @@ export const SaveSourceBrowser: React.FC<SaveSourceBrowserProps> = ({
 
   return (
     <div className="se-browser-v2">
-      {/* Compact Top Control Bar */}
       <div className="se-b2-toolbar">
         <div className="se-b2-tabs" role="tablist" aria-label="Platform">
           {PLATFORM_TABS.map((tab) => (
@@ -201,7 +202,7 @@ export const SaveSourceBrowser: React.FC<SaveSourceBrowserProps> = ({
             >
               {visibleSources.map((src) => (
                 <option key={src.id} value={src.id}>
-                  {src.runtimeLabel} ({src.slots.length} {src.slots.length === 1 ? 'save' : 'saves'})
+                  {src.runtimeLabel} · {src.slots.length}
                 </option>
               ))}
             </select>
@@ -214,17 +215,18 @@ export const SaveSourceBrowser: React.FC<SaveSourceBrowserProps> = ({
             onClick={onPickCustomDir}
             title="Add or switch to a custom save folder"
           >
-            <FolderPlus size={13} /> Add Folder
+            <FolderPlus size={13} /> Folder
           </button>
 
           <button
             type="button"
-            className="se-btn se-btn-ghost se-btn-sm"
+            className="se-icon-btn"
             disabled={loading || busy}
             onClick={onRefreshSources}
-            title="Rescan installed game builds and save folders"
+            title="Refresh save folders"
+            aria-label="Refresh save folders"
           >
-            <RefreshCw size={13} className={loading ? 'se-spin' : ''} /> Refresh
+            <RefreshCw size={14} className={loading ? 'se-spin' : ''} />
           </button>
 
           <button
@@ -233,7 +235,7 @@ export const SaveSourceBrowser: React.FC<SaveSourceBrowserProps> = ({
             disabled={busy}
             onClick={() => onImportExternal(platformFilter === 'all' ? undefined : platformFilter)}
           >
-            <Upload size={13} /> Import Save
+            <Upload size={13} /> Import
           </button>
         </div>
       </div>
@@ -259,39 +261,28 @@ export const SaveSourceBrowser: React.FC<SaveSourceBrowserProps> = ({
         </div>
       )}
 
-      {/* Search + Sort Bar */}
       {activeSource && (
         <div className="se-b2-filter-row">
           <div className="se-b2-search">
             <Search size={13} />
             <input
               type="text"
-              placeholder="Search saves by mission name..."
+              placeholder="Search saves"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
             />
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <select
-              className="se-b2-select se-b2-select-sm"
-              value={sortMode}
-              onChange={(e) => setSortMode(e.target.value as SortMode)}
-              aria-label="Sort saves"
-            >
-              <option value="date">Sort: Newest</option>
-              <option value="completion">Sort: Completion %</option>
-              <option value="name">Sort: Mission Name</option>
-              <option value="slot">Sort: Save Slot</option>
-            </select>
-            <button
-              type="button"
-              className="se-btn se-btn-ghost se-btn-sm"
-              onClick={() => onOpenActiveDir(activeSource.saveRoot)}
-              title="Open save folder in Windows Explorer"
-            >
-              <FolderOpen size={13} /> Open Location
-            </button>
-          </div>
+          <select
+            className="se-b2-select se-b2-select-sm"
+            value={sortMode}
+            onChange={(e) => setSortMode(e.target.value as SortMode)}
+            aria-label="Sort saves"
+          >
+            <option value="date">Newest</option>
+            <option value="completion">Completion</option>
+            <option value="name">Name</option>
+            <option value="slot">Slot</option>
+          </select>
         </div>
       )}
 
@@ -340,6 +331,9 @@ export const SaveSourceBrowser: React.FC<SaveSourceBrowserProps> = ({
         <div className="se-b2-split">
           {/* Left: In-Game Style Load List */}
           <div className="se-b2-list-pane">
+            <div className="se-b2-list-head">
+              <span>{displayedSlots.length} {displayedSlots.length === 1 ? 'save' : 'saves'}</span>
+            </div>
             {displayedSlots.length === 0 ? (
               <div className="se-b2-list-empty">
                 <p>
@@ -375,18 +369,11 @@ export const SaveSourceBrowser: React.FC<SaveSourceBrowserProps> = ({
                     >
                       <div className="se-b2-row-main">
                         <span className="se-b2-row-title">{title}</span>
-                        {pctText && <span className="se-b2-row-pct">({pctText})</span>}
-                      </div>
-                      <div className="se-b2-row-right">
-                        <span className={`se-b2-slot-pill ${slot.isAutosave ? 'auto' : ''}`}>
-                          {slot.isAutosave
-                            ? 'Autosave'
-                            : typeof slot.slotIndex === 'number'
-                              ? `Slot ${slot.slotIndex + 1}`
-                              : 'Manual'}
+                        <span className="se-b2-row-sub">
+                          {slotKindLabel(slot)} · {formatInGameTimestamp(slot.savedAt || slot.lastModified)}
                         </span>
-                        <span className="se-b2-row-date">{formatInGameTimestamp(slot.savedAt || slot.lastModified)}</span>
                       </div>
+                      {pctText && <span className="se-b2-row-pct">{pctText}</span>}
                     </button>
                   );
                 })}
@@ -399,21 +386,11 @@ export const SaveSourceBrowser: React.FC<SaveSourceBrowserProps> = ({
             {selectedSlot && activeSource ? (
               <>
                 <div className="se-b2-detail-head">
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 6 }}>
-                    <span className={`se-b2-slot-pill ${selectedSlot.isAutosave ? 'auto' : ''}`}>
-                      {selectedSlot.isAutosave
-                        ? 'Autosave'
-                        : typeof selectedSlot.slotIndex === 'number'
-                          ? `Manual Save · Slot ${selectedSlot.slotIndex + 1}`
-                          : 'Manual Save'}
-                    </span>
-                    <span className="se-b2-meta-pill">
-                      <Laptop size={11} /> {activeSource.runtimeLabel}
-                    </span>
-                    <span className="se-b2-meta-pill">{formatPlatformLabel(selectedSlot.platform)}</span>
-                  </div>
+                  <span className="se-b2-detail-kicker">
+                    {slotKindLabel(selectedSlot)} · {formatPlatformLabel(selectedSlot.platform)}
+                  </span>
                   <h2 className="se-b2-detail-title">
-                    {selectedSlot.missionName || selectedSlot.displayName}
+                    {getReadableMissionTitle(selectedSlot)}
                   </h2>
                 </div>
 
@@ -435,23 +412,19 @@ export const SaveSourceBrowser: React.FC<SaveSourceBrowserProps> = ({
 
                 {/* Compact Human-Readable Summary Grid */}
                 <div className="se-b2-kv-grid">
-                  <div>
-                    <span className="se-b2-kv-k">
-                      <Calendar size={11} /> Last Saved
-                    </span>
-                    <span className="se-b2-kv-v">
-                      {new Date(selectedSlot.savedAt || selectedSlot.lastModified).toLocaleString()}
-                    </span>
+                  <div className="se-b2-kv">
+                    <span>Last saved</span>
+                    <strong>{new Date(selectedSlot.savedAt || selectedSlot.lastModified).toLocaleString()}</strong>
                   </div>
-                  <div>
-                    <span className="se-b2-kv-k">Editing Support</span>
-                    <span className="se-b2-kv-v" style={{ color: selectedSlot.editable ? '#86efac' : '#fca5a5' }}>
+                  <div className="se-b2-kv">
+                    <span>Editing</span>
+                    <strong style={{ color: selectedSlot.editable ? '#86efac' : '#fca5a5' }}>
                       {selectedSlot.editable
                         ? activeSource.directApplySupported
-                          ? 'Full Edit & Direct Apply'
-                          : 'Full Edit & Export'
-                        : 'Unsupported Format'}
-                    </span>
+                          ? 'Direct apply'
+                          : 'Export only'
+                        : 'Unsupported'}
+                    </strong>
                   </div>
                 </div>
 

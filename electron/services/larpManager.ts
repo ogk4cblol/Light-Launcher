@@ -494,7 +494,19 @@ export class LarpManager {
       frame_generator: settings.frameGenerator,
       reflex: settings.reflex,
       hdr: settings.hdr,
-      texture_detail: settings.textureDetail
+      texture_detail: settings.textureDetail,
+      display_mode: settings.vodkaDisplayMode,
+      ray_reconstruction: settings.vodkaRayReconstruction,
+      motion_blur: settings.vodkaMotionBlur,
+      depth_of_field: settings.vodkaDepthOfField,
+      vignette: settings.vodkaVignette,
+      aim_vignette: settings.vodkaAimVignette,
+      dark_edges: settings.vodkaDarkEdges,
+      heat_haze: settings.vodkaHeatHaze,
+      first_person_fov: settings.vodkaFirstPersonFov,
+      frame_warp: settings.vodkaFrameWarp,
+      panel_scale: settings.vodkaPanelScale,
+      upscaler_sharpening: settings.vodkaUpscalerSharpening
     });
 
     const binDir = path.join(settings.larpDir, 'bin');
@@ -663,6 +675,27 @@ export function buildCrashReport(params: {
     possibleCauses.push('A DXGI proxy mod (Menyoo / OptiScaler / ReShade) was active during the crash.');
     suggestions.push('Try launching without managed mods via the three-dot menu to isolate mod conflicts.');
   }
+  if (lower.includes('execute 0x0') || lower.includes('nothing mapped there') && lower.includes('at 0x0')) {
+    confirmedErrors.push(
+      'The compatibility layer called a null function pointer (access violation 0xC0000005 at address 0x0). This happened inside the game runtime, not in the Light Launcher window.'
+    );
+    possibleCauses.push(
+      'A missing or unloaded runtime callback, a GPU driver fault, or a hitch while the card was already busy. The frame log before the fault is the useful part: frame time, VRAM use, and GPU busy percent.'
+    );
+    suggestions.push('Update the active runtime, test once without mods, and lower texture detail or switch to the Series S preset if VRAM was near its budget.');
+    suggestions.push('If this repeats at the same place, turn on GPU crash details for one run and keep the log.');
+  }
+  if (lower.includes('of a budget of') && lower.includes("card's own in use")) {
+    const mem = joined.match(/card's own in use\s+(\d+)\s+MB of a budget of\s+(\d+)\s+MB/i);
+    if (mem) {
+      const used = Number(mem[1]);
+      const budget = Number(mem[2]);
+      if (budget > 0 && used / budget >= 0.8) {
+        possibleCauses.push(`Card memory was ${used} MB of a ${budget} MB budget shortly before the exit.`);
+        suggestions.push('Lower texture detail or resolution if the card memory stays above about 80% of its budget.');
+      }
+    }
+  }
   if (
     params.exitCode === 3221225477 ||
     params.exitCode === -1073741819 ||
@@ -670,7 +703,7 @@ export function buildCrashReport(params: {
     lower.includes('backtracebreakpad')
   ) {
     confirmedErrors.push(
-      `Game engine Access Violation (0xC0000005 / exit code ${params.exitCode ?? 3221225477}) inside game_scarlett_master — this crash occurred inside GTA VI / LarpCity itself, not Light Launcher.`
+      `Game engine Access Violation (0xC0000005 / exit code ${params.exitCode ?? 3221225477}) inside the game runtime — this crash occurred inside GTA VI / the compatibility layer itself, not Light Launcher.`
     );
     possibleCauses.push(
       'Internal GTA VI / LarpCity runtime stability bug, corrupted shader cache, GPU driver timeout/overclock, or an incompatible mod/menu.'

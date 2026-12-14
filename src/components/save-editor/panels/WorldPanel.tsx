@@ -460,6 +460,31 @@ export const WorldPanel: React.FC<WorldPanelProps> = ({ world, pending, onUpdate
               </div>
             )}
 
+            {world.news && (
+              <div className="se-util-row">
+                <div>
+                  <div className="se-util-title">Phone News</div>
+                  <div className="se-util-sub">
+                    {world.news.articles} published · {world.news.unread} unread
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="se-btn se-btn-ghost se-btn-sm"
+                  disabled={!world.news.canMarkRead}
+                  onClick={() => {
+                    onUpdatePending((prev) => ({
+                      ...prev,
+                      world: { ...prev.world, news: { read: 'all' } }
+                    }));
+                    onNotify('Staged marking published news articles as read.', 'success');
+                  }}
+                >
+                  Mark Articles Read
+                </button>
+              </div>
+            )}
+
             {world.contacts && (
               <div className="se-util-row">
                 <div>

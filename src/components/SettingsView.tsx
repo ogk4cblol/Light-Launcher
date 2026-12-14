@@ -251,8 +251,264 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       {cat === 'graphics' && (
         <div className="panel">
           <p style={{ fontSize: 12.5, color: 'var(--text-muted)', marginBottom: 14 }}>
-            Only verified options supported by LarpCity&apos;s <code>options.ini</code> and <code>settings.ini</code> are shown.
+            Picture options are written to <code>settings.ini</code> for VODKA, LarpCity, and LarpCity AMD. Options left at default stay with the runtime.
           </p>
+          {(
+            <div style={{ marginBottom: 16 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+                <strong>Picture settings</strong>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() =>
+                    onUpdate({
+                      vodkaConsole: 'series-s',
+                      vodkaFrameRate: '60',
+                      vodkaResolution: 'default',
+                      vodkaDisplayMode: 'default',
+                      vodkaPrepareMode: 'full',
+                      vodkaSubrenderWorkers: 8,
+                      vodkaLazyPipelines: false,
+                      vodkaPerfOverlay: false,
+                      vodkaHidePipelineBanner: false,
+                      vodkaUltrawide: false,
+                      vodkaAllowTearing: true,
+                      vodkaVsync: false,
+                      vodkaAsyncCompute: true,
+                      vodkaWeatherFix: false,
+                      vodkaGpuCrashDiagnostics: false,
+                      vodkaRt: 'hardware',
+                      vodkaDsInput: 'auto',
+                      vodkaDsTriggers: true,
+                      vodkaDsTriggerStrength: 'strong',
+                      vodkaDsLightbar: 'dynamic',
+                      vodkaDsHaptics: true,
+                      vodkaUseMfgUnlocker: true,
+                      vodkaGameLanguage: 'auto',
+                      vodkaDisableNativeMods: false,
+                      vodkaRayReconstruction: 'default',
+                      vodkaMotionBlur: 'default',
+                      vodkaDepthOfField: 'default',
+                      vodkaVignette: 'default',
+                      vodkaAimVignette: 'default',
+                      vodkaDarkEdges: 'default',
+                      vodkaHeatHaze: 'default',
+                      vodkaFirstPersonFov: 'default',
+                      vodkaFrameWarp: 'off',
+                      vodkaPanelScale: 'default',
+                      vodkaUpscalerSharpening: 'default',
+                      skipIntro: true
+                    })
+                  }
+                >
+                  Use VODKA defaults
+                </button>
+              </div>
+              <div className="form-grid">
+                {s.activeRuntime === 'vodka' && (
+                <div className="field">
+                  <label>VODKA console</label>
+                  <CustomSelect
+                    value={s.vodkaConsole || 'series-s'}
+                    onChange={(v) => onUpdate({ vodkaConsole: v as 'series-x' | 'series-s' })}
+                    options={[
+                      { value: 'series-s', label: 'Xbox Series S' },
+                      { value: 'series-x', label: 'Xbox Series X' }
+                    ]}
+                  />
+                </div>
+                )}
+                <div className="field">
+                  <label>Runtime resolution</label>
+                  <CustomSelect
+                    value={s.vodkaResolution || s.resolution || 'default'}
+                    onChange={(v) => onUpdate({ vodkaResolution: v, resolution: v })}
+                    options={['default', '3840x2160', '3440x1440', '2560x1440', '1920x1080', '1920x1200', '1280x800', '1280x720'].map((r) => ({ value: r, label: r }))}
+                  />
+                </div>
+                <div className="field">
+                  <label>Window mode</label>
+                  <CustomSelect
+                    value={s.vodkaDisplayMode || 'default'}
+                    onChange={(v) => onUpdate({ vodkaDisplayMode: v })}
+                    options={['default', 'borderless', 'windowed'].map((r) => ({ value: r, label: r }))}
+                  />
+                </div>
+                {s.activeRuntime === 'vodka' && (
+                <div className="field">
+                  <label>Shader preparation</label>
+                  <CustomSelect
+                    value={s.vodkaPrepareMode || 'full'}
+                    onChange={(v) => onUpdate({ vodkaPrepareMode: v as 'full' | 'balanced' | 'fast' })}
+                    options={[
+                      { value: 'full', label: 'Full' },
+                      { value: 'balanced', label: 'Balanced' },
+                      { value: 'fast', label: 'Fast' }
+                    ]}
+                  />
+                </div>
+                )}
+                <div className="field">
+                  <label>Ray Reconstruction</label>
+                  <CustomSelect
+                    value={s.vodkaRayReconstruction || 'default'}
+                    onChange={(v) => onUpdate({ vodkaRayReconstruction: v })}
+                    options={['default', 'off', 'on'].map((r) => ({ value: r, label: r }))}
+                  />
+                </div>
+                <div className="field">
+                  <label>Motion blur</label>
+                  <CustomSelect
+                    value={s.vodkaMotionBlur || 'default'}
+                    onChange={(v) => onUpdate({ vodkaMotionBlur: v })}
+                    options={['default', 'on', 'off'].map((r) => ({ value: r, label: r }))}
+                  />
+                </div>
+                <div className="field">
+                  <label>Depth of field</label>
+                  <CustomSelect
+                    value={s.vodkaDepthOfField || 'default'}
+                    onChange={(v) => onUpdate({ vodkaDepthOfField: v })}
+                    options={['default', 'on', 'off'].map((r) => ({ value: r, label: r }))}
+                  />
+                </div>
+                <div className="field">
+                  <label>Vignette</label>
+                  <CustomSelect
+                    value={s.vodkaVignette || 'default'}
+                    onChange={(v) => onUpdate({ vodkaVignette: v })}
+                    options={['default', 'on', 'off'].map((r) => ({ value: r, label: r }))}
+                  />
+                </div>
+                <div className="field">
+                  <label>Aim and speed vignette</label>
+                  <CustomSelect
+                    value={s.vodkaAimVignette || 'default'}
+                    onChange={(v) => onUpdate({ vodkaAimVignette: v })}
+                    options={['default', 'on', 'off'].map((r) => ({ value: r, label: r }))}
+                  />
+                </div>
+                <div className="field">
+                  <label>Dark screen edges</label>
+                  <CustomSelect
+                    value={s.vodkaDarkEdges || 'default'}
+                    onChange={(v) => onUpdate({ vodkaDarkEdges: v })}
+                    options={['default', 'on', 'off'].map((r) => ({ value: r, label: r }))}
+                  />
+                </div>
+                <div className="field">
+                  <label>Heat haze</label>
+                  <CustomSelect
+                    value={s.vodkaHeatHaze || 'default'}
+                    onChange={(v) => onUpdate({ vodkaHeatHaze: v })}
+                    options={['default', 'on', 'off'].map((r) => ({ value: r, label: r }))}
+                  />
+                </div>
+                <div className="field">
+                  <label>First-person FOV</label>
+                  <CustomSelect
+                    value={s.vodkaFirstPersonFov || 'default'}
+                    onChange={(v) => onUpdate({ vodkaFirstPersonFov: v })}
+                    options={['default', '70', '80', '90', '100', '110', '120'].map((r) => ({ value: r, label: r }))}
+                  />
+                </div>
+                <div className="field">
+                  <label>Frame Warp</label>
+                  <CustomSelect
+                    value={s.vodkaFrameWarp || 'off'}
+                    onChange={(v) => onUpdate({ vodkaFrameWarp: v })}
+                    options={['off', 'on'].map((r) => ({ value: r, label: r }))}
+                  />
+                </div>
+                {s.activeRuntime === 'vodka' && (
+                <>
+                <div className="field">
+                  <label>PlayStation input</label>
+                  <CustomSelect
+                    value={s.vodkaDsInput || 'auto'}
+                    onChange={(v) => onUpdate({ vodkaDsInput: v as 'auto' | 'native' | 'sdl' })}
+                    options={[
+                      { value: 'auto', label: 'Auto' },
+                      { value: 'native', label: 'Native' },
+                      { value: 'sdl', label: 'SDL' }
+                    ]}
+                  />
+                </div>
+                <div className="field">
+                  <label>Subrender workers</label>
+                  <input
+                    className="input"
+                    type="number"
+                    min={1}
+                    max={16}
+                    value={s.vodkaSubrenderWorkers || 8}
+                    onChange={(e) => onUpdate({ vodkaSubrenderWorkers: Number(e.target.value) || 8 })}
+                  />
+                </div>
+                </>
+                )}
+              </div>
+              {s.activeRuntime === 'vodka' && (
+              <>
+              <div className="toggle-row">
+                <div>
+                  <div style={{ fontWeight: 600, fontSize: 13.5 }}>Ultrawide</div>
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>Use the monitor shape, including 21:9 and 32:9.</div>
+                </div>
+                <ToggleSwitch checked={Boolean(s.vodkaUltrawide)} onChange={(v) => onUpdate({ vodkaUltrawide: v })} ariaLabel="Ultrawide" />
+              </div>
+              <div className="toggle-row">
+                <div>
+                  <div style={{ fontWeight: 600, fontSize: 13.5 }}>VSync</div>
+                </div>
+                <ToggleSwitch checked={Boolean(s.vodkaVsync)} onChange={(v) => onUpdate({ vodkaVsync: v })} ariaLabel="VSync" />
+              </div>
+              <div className="toggle-row">
+                <div>
+                  <div style={{ fontWeight: 600, fontSize: 13.5 }}>Allow tearing</div>
+                </div>
+                <ToggleSwitch checked={s.vodkaAllowTearing !== false} onChange={(v) => onUpdate({ vodkaAllowTearing: v })} ariaLabel="Allow tearing" />
+              </div>
+              <div className="toggle-row">
+                <div>
+                  <div style={{ fontWeight: 600, fontSize: 13.5 }}>Async compute</div>
+                </div>
+                <ToggleSwitch checked={s.vodkaAsyncCompute !== false} onChange={(v) => onUpdate({ vodkaAsyncCompute: v })} ariaLabel="Async compute" />
+              </div>
+              <div className="toggle-row">
+                <div>
+                  <div style={{ fontWeight: 600, fontSize: 13.5 }}>Performance overlay</div>
+                </div>
+                <ToggleSwitch checked={Boolean(s.vodkaPerfOverlay)} onChange={(v) => onUpdate({ vodkaPerfOverlay: v })} ariaLabel="Performance overlay" />
+              </div>
+              <div className="toggle-row">
+                <div>
+                  <div style={{ fontWeight: 600, fontSize: 13.5 }}>GPU crash details</div>
+                </div>
+                <ToggleSwitch checked={Boolean(s.vodkaGpuCrashDiagnostics)} onChange={(v) => onUpdate({ vodkaGpuCrashDiagnostics: v })} ariaLabel="GPU crash details" />
+              </div>
+              <div className="toggle-row">
+                <div>
+                  <div style={{ fontWeight: 600, fontSize: 13.5 }}>MFG Unlocker</div>
+                </div>
+                <ToggleSwitch checked={s.vodkaUseMfgUnlocker !== false} onChange={(v) => onUpdate({ vodkaUseMfgUnlocker: v })} ariaLabel="MFG Unlocker" />
+              </div>
+              <div className="toggle-row">
+                <div>
+                  <div style={{ fontWeight: 600, fontSize: 13.5 }}>DualSense triggers</div>
+                </div>
+                <ToggleSwitch checked={s.vodkaDsTriggers !== false} onChange={(v) => onUpdate({ vodkaDsTriggers: v })} ariaLabel="DualSense triggers" />
+              </div>
+              <div className="toggle-row">
+                <div>
+                  <div style={{ fontWeight: 600, fontSize: 13.5 }}>DualSense haptics</div>
+                </div>
+                <ToggleSwitch checked={s.vodkaDsHaptics !== false} onChange={(v) => onUpdate({ vodkaDsHaptics: v })} ariaLabel="DualSense haptics" />
+              </div>
+              </>
+              )}
+            </div>
+          )}
           <div className="form-grid">
             <div className="field">
               <label>Console Preset</label>

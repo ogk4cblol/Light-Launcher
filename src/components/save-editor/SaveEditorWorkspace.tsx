@@ -54,6 +54,7 @@ import { GaragePanel } from './panels/GaragePanel';
 import { OverviewPanel } from './panels/OverviewPanel';
 import { RawInspectorPanel } from './panels/RawInspectorPanel';
 import { TrophiesPanel } from './panels/TrophiesPanel';
+import { MissionsData, MissionsPanel } from './panels/MissionsPanel';
 import { WardrobePanel } from './panels/WardrobePanel';
 import { WorldPanel } from './panels/WorldPanel';
 import { saveEditorClient } from './SaveEditorClient';
@@ -97,7 +98,8 @@ const STUDIO_NAV: NavDef[] = [
   { id: 'garage', label: 'Vehicles', short: 'Cars', keywords: 'vehicles cars bikes impound upgrades paint garage safehouses', icon: Car },
   { id: 'wardrobe', label: 'Wardrobe & Style', short: 'Style', keywords: 'clothes outfits items accessories hair', icon: Shirt },
   { id: 'completion', label: 'Story Progress', short: '100%', keywords: 'story progress collectibles checklist stunts gyms challenges', icon: Target },
-  { id: 'trophies', label: 'Missions & Trophies', short: 'Trophies', keywords: 'missions achievements platinum awards trophies', icon: Trophy },
+  { id: 'missions', label: 'Missions', short: 'Story', keywords: 'missions story chapter progress', icon: Target },
+  { id: 'trophies', label: 'Trophies', short: 'Trophies', keywords: 'achievements platinum awards trophies', icon: Trophy },
   { id: 'console', label: 'Xbox & PS5 Sync', short: 'Sync', keywords: 'xbox live cloud ps5 playstation garlicsaves sign in pair transfer conversion upload', icon: Gamepad2, alwaysEnabled: true },
   { id: 'backups', label: 'Backups & Recovery', short: 'Backups', keywords: 'restore snapshot backup recovery compatibility', icon: History, alwaysEnabled: true },
   { id: 'inspector', label: 'Advanced Inspector', short: 'Raw', keywords: 'json hex binary sections advanced raw', icon: Code2 }
@@ -268,6 +270,20 @@ function buildPendingDiffList(pending: PendingPatch): PendingDiffEntry[] {
     });
   }
 
+  if (pending.world.news) {
+    list.push({
+      id: 'world:news',
+      category: 'World',
+      label: 'Phone news',
+      from: 'Unread articles',
+      to: 'Marked read',
+      revert: (prev) => {
+        const w = { ...prev.world };
+        delete w.news;
+        return { ...prev, world: w };
+      }
+    });
+  }
   if (pending.world.radio) {
     list.push({
       id: 'world:radio',
@@ -478,6 +494,7 @@ export const SaveEditorWorkspace: React.FC<SaveEditorWorkspaceProps> = ({ onNoti
   >([]);
   const [completion, setCompletion] = useState<CompletionData | null>(null);
   const [trophies, setTrophies] = useState<TrophiesData | null>(null);
+  const [missions, setMissions] = useState<MissionsData | null>(null);
   const [rawSections, setRawSections] = useState<RawSectionInfo[]>([]);
 
   // Pending patch with full Undo / Redo history
@@ -628,6 +645,7 @@ export const SaveEditorWorkspace: React.FC<SaveEditorWorkspaceProps> = ({ onNoti
     setItems(null);
     setCompletion(null);
     setTrophies(null);
+    setMissions(null);
     setRawSections([]);
   }, []);
 
@@ -859,6 +877,9 @@ export const SaveEditorWorkspace: React.FC<SaveEditorWorkspaceProps> = ({ onNoti
         } else if (section === 'completion' && !completion) {
           const c = await saveEditorClient.getCompletion(activeSlotFile);
           if (alive) setCompletion(c);
+        } else if (section === 'missions' && !missions) {
+          const m = await saveEditorClient.getMissions(activeSlotFile);
+          if (alive) setMissions(m);
         } else if (section === 'trophies' && !trophies) {
           const t = await saveEditorClient.getTrophies(activeSlotFile);
           if (alive) setTrophies(t);
@@ -874,7 +895,7 @@ export const SaveEditorWorkspace: React.FC<SaveEditorWorkspaceProps> = ({ onNoti
     return () => {
       alive = false;
     };
-  }, [engineReady, activeSlotFile, section, garage, items, completion, trophies, rawSections.length, onNotify]);
+  }, [engineReady, activeSlotFile, section, garage, items, completion, trophies, missions, rawSections.length, onNotify]);
 
   // Actions
   const handlePickCustomDir = async () => {
@@ -1142,13 +1163,13 @@ export const SaveEditorWorkspace: React.FC<SaveEditorWorkspaceProps> = ({ onNoti
   const slotOptions = useMemo(
     () =>
       (state?.slots || []).map((s) => {
-        const mission = s.mission || 'Free Roam';
+        const rawMission = String(s.mission || 'Free Roam').replace(/^\(autosave\)\s*/i, '').trim() || 'Free Roam';
         const pctPart = s.pct !== undefined && s.pct !== null && String(s.pct) !== '' ? ` (${s.pct}%)` : '';
-        const readable = `${s.autosave ? '(Autosave) ' : ''}${mission}${pctPart}`;
+        const readable = `${rawMission}${pctPart}`;
         return {
           value: s.file,
           label: readable,
-          description: s.label || s.file,
+          description: s.autosave ? `Autosave · ${s.inner || s.file}` : s.inner || s.file,
           badge: s.changes.length > 0 ? `${s.changes.length} edited` : s.autosave ? 'Auto' : undefined
         };
       }),
@@ -1296,7 +1317,8 @@ export const SaveEditorWorkspace: React.FC<SaveEditorWorkspaceProps> = ({ onNoti
         {/* Clean Sticky Top Toolbar */}
         <header className="se-command-bar">
           <div className="se-command-left">
-            {/* Persistent Platform Switcher (PC / Xbox / PS5) — Always Accessible */}
+            {/* Platform switcher stays available outside My Saves, where the browser already filters platforms. */}
+            {section !== 'saves' && (
             <div className="se-plat-switcher" role="group" aria-label="Save Editor Platform">
               {(
                 [
@@ -1342,6 +1364,7 @@ export const SaveEditorWorkspace: React.FC<SaveEditorWorkspaceProps> = ({ onNoti
                 );
               })}
             </div>
+            )}
 
             <button
               type="button"
@@ -1361,10 +1384,10 @@ export const SaveEditorWorkspace: React.FC<SaveEditorWorkspaceProps> = ({ onNoti
               <span className="se-source-pill-name">
                 {loadedContext ? loadedContext.sourceLabel : sourceDisplayLabel(selectedSource)}
               </span>
-              {loadedContext && <span className="se-source-pill-plat">{loadedContext.platformLabel}</span>}
+              {loadedContext && section !== 'saves' && <span className="se-source-pill-plat">{loadedContext.platformLabel}</span>}
             </button>
 
-            {state?.loaded && slotOptions.length > 0 ? (
+            {section !== 'saves' && state?.loaded && slotOptions.length > 0 ? (
               <CustomSelect
                 value={activeSlotFile}
                 options={slotOptions}
@@ -1382,12 +1405,12 @@ export const SaveEditorWorkspace: React.FC<SaveEditorWorkspaceProps> = ({ onNoti
                 placeholder="Select save slot..."
                 style={{ width: 224 }}
               />
-            ) : (
+            ) : section !== 'saves' ? (
               <div className="se-command-empty-slot">
                 <Sparkles size={14} style={{ color: 'var(--se-accent-light)' }} />
                 <span>Select a save source below</span>
               </div>
-            )}
+            ) : null}
 
             {busyMessage && (
               <span className="se-inline-status">
@@ -1744,6 +1767,7 @@ export const SaveEditorWorkspace: React.FC<SaveEditorWorkspaceProps> = ({ onNoti
                     onNotify={(m, t) => onNotify(m, t)}
                   />
                 )}
+                {section === 'missions' && <MissionsPanel missions={missions} />}
                 {section === 'trophies' && (
                   <TrophiesPanel
                     trophies={trophies}

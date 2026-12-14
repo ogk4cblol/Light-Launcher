@@ -102,6 +102,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const darner = runtimeInspection?.darner;
   const larp = runtimeInspection?.larp;
   const larpAmd = runtimeInspection?.larpAmd;
+  const vodka = runtimeInspection?.vodka;
 
   const darnerInstalled = Boolean(darner?.status.installed);
   const darnerValid = Boolean(darner?.status.valid);
@@ -118,47 +119,63 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const larpAmdValid = Boolean(larpAmd?.valid);
   const larpAmdOutdated = Boolean(larpAmd?.updateAvailable && larpAmd?.plan.resolvable);
 
+  const vodkaInstalled = Boolean(vodka?.installed);
+  const vodkaValid = Boolean(vodka?.valid);
+  const vodkaOutdated = Boolean(vodka?.updateAvailable);
+
   const selectedInstalled =
     activeRuntime === 'darner'
       ? darnerInstalled
       : activeRuntime === 'larp-amd'
         ? larpAmdInstalled
-        : larpInstalled;
+        : activeRuntime === 'vodka'
+          ? vodkaInstalled
+          : larpInstalled;
   const selectedValid =
     activeRuntime === 'darner'
       ? darnerValid
       : activeRuntime === 'larp-amd'
         ? larpAmdValid
-        : larpValid;
+        : activeRuntime === 'vodka'
+          ? vodkaValid
+          : larpValid;
   const selectedOutdated =
     activeRuntime === 'darner'
       ? darnerOutdated
       : activeRuntime === 'larp-amd'
         ? larpAmdOutdated
-        : larpOutdated;
+        : activeRuntime === 'vodka'
+          ? vodkaOutdated
+          : larpOutdated;
   const selectedInstalledVer =
     activeRuntime === 'darner'
       ? darner?.status.installedVersion || (darnerInstalled ? 'External build' : 'Not installed')
       : activeRuntime === 'larp-amd'
         ? larpAmd?.installedVersion || (larpAmdInstalled ? 'Detected' : 'Not installed')
-        : larp?.installedVersion || runtimeVersion || (larpInstalled ? 'Detected' : 'Not installed');
+        : activeRuntime === 'vodka'
+          ? vodka?.installedVersion || (vodkaInstalled ? 'Detected' : 'Not installed')
+          : larp?.installedVersion || runtimeVersion || (larpInstalled ? 'Detected' : 'Not installed');
   const selectedLatestVer =
     activeRuntime === 'darner'
       ? darner?.latestRelease?.tagName || 'Checking...'
       : activeRuntime === 'larp-amd'
         ? larpAmd?.latestVersion || 'Checking...'
-        : larp?.latestVersion || pendingUpdate?.targetVersion || 'Checking...';
+        : activeRuntime === 'vodka'
+          ? vodka?.latestVersion || 'Checking...'
+          : larp?.latestVersion || pendingUpdate?.targetVersion || 'Checking...';
   const selectedDir =
     activeRuntime === 'darner'
       ? darner?.status.installDir || settings.darnerDir || 'Auto-resolved'
       : activeRuntime === 'larp-amd'
         ? larpAmd?.installDir || settings.larpAmdDir || 'Not configured'
-        : larp?.installDir || settings.larpDir || 'Not configured';
+        : activeRuntime === 'vodka'
+          ? vodka?.installDir || settings.vodkaDir || 'Not configured'
+          : larp?.installDir || settings.larpDir || 'Not configured';
 
   const runtimeTitle =
-    activeRuntime === 'darner' ? 'DARNER' : activeRuntime === 'larp-amd' ? 'LARP-AMD' : 'LARPCITY';
+    activeRuntime === 'darner' ? 'DARNER' : activeRuntime === 'larp-amd' ? 'LARP-AMD' : activeRuntime === 'vodka' ? 'VODKA' : 'LARPCITY';
   let primaryLabel =
-    activeRuntime === 'darner' ? 'PLAY (DARNER)' : activeRuntime === 'larp-amd' ? 'PLAY (LARP-AMD)' : 'PLAY';
+    activeRuntime === 'darner' ? 'PLAY (DARNER)' : activeRuntime === 'larp-amd' ? 'PLAY (LARP-AMD)' : activeRuntime === 'vodka' ? 'PLAY (VODKA)' : 'PLAY';
   let primaryClass = 'play-btn';
   if (gameRunning) {
     primaryLabel = 'RUNNING';
@@ -358,6 +375,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   <DarnerIcon size={16} />
                 ) : activeRuntime === 'larp-amd' ? (
                   <LarpAmdIcon size={16} />
+                ) : activeRuntime === 'vodka' ? (
+                  <LarpIcon size={16} />
                 ) : (
                   <LarpIcon size={16} />
                 )}
@@ -366,7 +385,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     ? 'Darner'
                     : activeRuntime === 'larp-amd'
                       ? 'LarpCity AMD'
-                      : 'LarpCity'}
+                      : activeRuntime === 'vodka'
+                        ? 'VODKA'
+                        : 'LarpCity'}
                 </span>
               </span>
             </div>
@@ -422,6 +443,24 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
                     {larpAmdValid ? `Installed ${larpAmd?.installedVersion || 'Ready'}` : 'Not installed'} ·
                     Latest {larpAmd?.latestVersion || 'iceboerg00/larp-amd'}
+                  </span>
+                </button>
+                <button
+                  className={`console-option ${activeRuntime === 'vodka' ? 'selected' : ''}`}
+                  onClick={() => {
+                    setRuntimeOpen(false);
+                    onSelectRuntime('vodka');
+                  }}
+                >
+                  <span style={{ fontWeight: 600, fontSize: 13, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+                      <LarpIcon size={17} /> VODKA
+                    </span>
+                    {activeRuntime === 'vodka' && <Check size={14} color="#86efac" />}
+                  </span>
+                  <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                    {vodkaValid ? `Installed ${vodka?.installedVersion || 'Ready'}` : 'Not installed'} ·
+                    Latest {vodka?.latestVersion || 'skuza-oss/vodka'}
                   </span>
                 </button>
                 <button

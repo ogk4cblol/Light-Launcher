@@ -21,7 +21,43 @@ export function getDefaultSettings(appDataDir?: string): LauncherSettings {
     larpDir: '',
     larpAmdDir: '',
     darnerDir: '',
+    vodkaDir: '',
     activeRuntime: 'larpcity',
+    vodkaConsole: 'series-s',
+    vodkaFrameRate: '60',
+    vodkaResolution: 'default',
+    vodkaDisplayMode: 'default',
+    vodkaPrepareMode: 'full',
+    vodkaSubrenderWorkers: 8,
+    vodkaLazyPipelines: false,
+    vodkaPerfOverlay: false,
+    vodkaHidePipelineBanner: false,
+    vodkaUltrawide: false,
+    vodkaAllowTearing: true,
+    vodkaVsync: false,
+    vodkaAsyncCompute: true,
+    vodkaWeatherFix: false,
+    vodkaGpuCrashDiagnostics: false,
+    vodkaRt: 'hardware',
+    vodkaDsInput: 'auto',
+    vodkaDsTriggers: true,
+    vodkaDsTriggerStrength: 'strong',
+    vodkaDsLightbar: 'dynamic',
+    vodkaDsHaptics: true,
+    vodkaUseMfgUnlocker: true,
+    vodkaGameLanguage: 'auto',
+    vodkaDisableNativeMods: false,
+    vodkaRayReconstruction: 'default',
+    vodkaMotionBlur: 'default',
+    vodkaDepthOfField: 'default',
+    vodkaVignette: 'default',
+    vodkaAimVignette: 'default',
+    vodkaDarkEdges: 'default',
+    vodkaHeatHaze: 'default',
+    vodkaFirstPersonFov: 'default',
+    vodkaFrameWarp: 'off',
+    vodkaPanelScale: 'default',
+    vodkaUpscalerSharpening: 'default',
     versionsRootDir: path.join(base, 'runtimes'),
     downloadCacheDir: path.join(base, 'downloads'),
     backupDir: path.join(base, 'backups'),
@@ -310,6 +346,7 @@ export function updateLarpPictureSettings(
     if (!fs.existsSync(settingsPath)) continue;
 
     const lines = fs.readFileSync(settingsPath, 'utf8').split(/\r?\n/);
+    const seen = new Set<string>();
     const updated = lines.map((line) => {
       const trimmed = line.trim();
       if (!trimmed || trimmed.startsWith(';') || trimmed.startsWith('#') || trimmed.startsWith('[')) {
@@ -319,10 +356,16 @@ export function updateLarpPictureSettings(
       if (eq === -1) return line;
       const key = trimmed.slice(0, eq).trim().toLowerCase();
       if (Object.prototype.hasOwnProperty.call(updates, key)) {
-        return `${key} = ${updates[key]}`;
+        seen.add(key);
+        const value = updates[key];
+        if (!value || value === 'default') return line;
+        return `${key} = ${value}`;
       }
       return line;
     });
+    for (const [key, value] of Object.entries(updates)) {
+      if (!seen.has(key) && value && value !== 'default') updated.push(`${key} = ${value}`);
+    }
     fs.writeFileSync(settingsPath, updated.join('\r\n'), 'utf8');
   }
 }

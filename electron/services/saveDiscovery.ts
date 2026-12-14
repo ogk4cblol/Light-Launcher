@@ -543,6 +543,7 @@ export function discoverAllSaveSources(opts: {
   larpDir?: string;
   larpAmdDir?: string;
   darnerDir?: string;
+  vodkaDir?: string;
   gameDir?: string;
   versionsRootDir?: string;
   customSaveDir?: string;
@@ -554,7 +555,7 @@ export function discoverAllSaveSources(opts: {
 
   const addPcPortSource = (params: {
     id: string;
-    runtime: 'larpcity' | 'larp-amd' | 'darner';
+    runtime: 'larpcity' | 'larp-amd' | 'darner' | 'vodka';
     runtimeLabel: string;
     buildLabel: string;
     profileLabel?: string;
@@ -689,6 +690,34 @@ export function discoverAllSaveSources(opts: {
         saveRoot: localDarnerData.saveRoot
       });
     }
+  }
+
+  // VODKA saves: launcher data, portable data beside vodka.exe, and %LOCALAPPDATA%\larp\data when VODKA owns it
+  const vodkaRoots: Array<{ id: string; label: string; root: string }> = [];
+  const vodkaDataCandidates = [
+    path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), 'app.skuza.vodka', 'data'),
+    opts.vodkaDir ? path.join(opts.vodkaDir, 'data') : '',
+    path.join(os.homedir(), 'Downloads', 'vodka', 'data'),
+    path.join(localAppData, 'larp', 'data')
+  ].filter(Boolean);
+  for (const dataDir of vodkaDataCandidates) {
+    const found = findTitleSavesRoot(dataDir);
+    if (!found) continue;
+    vodkaRoots.push({
+      id: `vodka:${path.resolve(found.saveRoot).toLowerCase()}`,
+      label: 'VODKA',
+      root: found.saveRoot
+    });
+  }
+  for (const item of vodkaRoots) {
+    addPcPortSource({
+      id: item.id,
+      runtime: 'vodka',
+      runtimeLabel: item.label,
+      buildLabel: 'VODKA',
+      profileLabel: 'Default Profile',
+      saveRoot: item.root
+    });
   }
 
   // 3. Local Xbox Cloud downloaded batches

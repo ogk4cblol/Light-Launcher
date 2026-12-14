@@ -45,6 +45,7 @@ from pathlib import Path
 from zlib import error as zlib_error
 
 import ed25519
+import stdfds
 
 if os.name == 'nt':
     import msvcrt
@@ -96,8 +97,9 @@ LINUX_TOP = ('SaveGarage', '_internal', 'build.json')               # what a Lin
 
 class UpdateError(Exception):
     """Why an update stopped. code is one of: check_failed, network, unsigned, bad_signature, bad_version, no_asset,
-    bad_checksum, too_large, bad_archive, bad_package, disk, install_failed, start_failed, internal, and cancelled (a
-    download that ended because automatic updates were turned off or the version was skipped)."""
+    bad_checksum, too_large, bad_archive, bad_package, disk, install_failed, start_failed, internal, tls_revocation_check
+    (Windows couldn't check a certificate's revocation, garlic.revocation_failure), and cancelled (a download that ended
+    because automatic updates were turned off or the version was skipped)."""
 
     def __init__(self, code, detail=''):
         super().__init__('%s: %s' % (code, detail) if detail else code)
@@ -456,7 +458,16 @@ class Fetcher:
     by piece; -q keeps a ~/.curlrc out of it."""
 
     def __init__(self, proxy='', curl=None, user_agent=None):
-        self.proxy = proxy or ''
+        # Sanitise the proxy exactly as the GarlicSaves sign-in does (garlic.clean_proxy): a blank, whitespace or
+        # otherwise unusable value becomes '' so get() hands curl no -x at all and goes direct, rather than a bad -x
+        # that makes curl die (exit 43/5) and the Xbox key download or an update fail (GitHub #190, #209). garlic is
+        # imported here, not at module top, so bootstrap.py's minimal import closure (updater + ed25519, which installs
+        # an update without the rest of engine/ present) is unchanged; a Fetcher is only ever built in the running app,
+        # where garlic.py is there.
+        import garlic
+        self._garlic = garlic                   # revoke_args and revocation_failure in get(): the same as every other curl
+        self._run = garlic.subprocess           # curl, or engine/curlshim.py with SAVEGARAGE_HTTP=python (garlic.py)
+        self.proxy = garlic.clean_proxy(proxy)
         self.curl = curl or curl_path()
         self.user_agent = user_agent or USER_AGENT
 
@@ -464,14 +475,20 @@ class Fetcher:
         """stop(): checked as the body arrives; when it says so the download ends with UpdateError('cancelled')."""
         check_url(url)
         proto = '=https' if url.startswith('https://') else '=http'
-        cmd = [self.curl, '-q', '-sS', '-f', '-L', '--max-redirs', '5', '--proto', proto, '--proto-redir', proto,
-               '--connect-timeout', '10', '-m', str(int(timeout)), '--speed-limit', '1000', '--speed-time', '60',
-               '--max-filesize', str(limit), '-A', self.user_agent, '-H', 'Accept: ' + accept]
+        # Windows: --ssl-revoke-best-effort when its curl knows it (garlic.revoke_args): a revocation server the
+        # network blocks no longer fails the download, a revoked certificate still does
+        cmd = [self.curl, '-q', '-sS'] + self._garlic.revoke_args(self.curl) + [
+            '-f', '-L', '--max-redirs', '5', '--proto', proto, '--proto-redir', proto, '--connect-timeout', '10',
+            '-m', str(int(timeout)), '--speed-limit', '1000', '--speed-time', '60', '--max-filesize', str(limit),
+            '-A', self.user_agent, '-H', 'Accept: ' + accept]
         if self.proxy:
             cmd += ['-x', self.proxy]
         cmd.append(url)
         try:
-            p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=NOWIN)
+            # curl's environment as the sign-in's (garlic.curl_env, 1.58.0): a broken proxy variable curl would read
+            # itself is cleaned or left out, as the -x above is
+            p = self._run.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=NOWIN,
+                                env=self._garlic.curl_env())
         except OSError as e:
             raise UpdateError('network', 'curl: %s' % e)
         watchdog = threading.Timer(timeout + 15, p.kill)
@@ -506,7 +523,9 @@ class Fetcher:
         if rc == 63:
             raise UpdateError('too_large', 'over %d bytes' % limit)
         if rc != 0:
-            raise UpdateError('network', 'curl exit %d: %s' % (rc, err.decode('utf-8', 'replace').strip()[:160]))
+            said = err.decode('utf-8', 'replace').strip()
+            why = 'tls_revocation_check' if self._garlic.revocation_failure(rc, said) else 'network'
+            raise UpdateError(why, 'curl exit %d: %s' % (rc, said[:160]))
         return b''.join(chunks)
 
 
@@ -761,17 +780,33 @@ def check_package(top, flavour, version, files, skipped):
     return build
 
 
+def staged_check(update_dir, layout):
+    """(staged.json, why it can't install here): why is None when the staged update is newer than this install, complete
+    and unchanged. (None, None) when nothing is staged. The reasons go in update.log (bootstrap.py; GitHub #358: every
+    version from 1.31.2 to 1.59.4 was staged and none installed, with nothing in the log to say why)."""
+    st = read_json(Path(update_dir) / 'staged' / 'staged.json')
+    if not isinstance(st, dict):
+        return None, None
+    v = st.get('version')
+    if st.get('flavour') != layout.flavour:
+        return st, 'it is the %s build and this copy is %s' % (st.get('flavour'), layout.flavour)
+    if not newer(v, layout.version):
+        return st, 'it is not newer than this copy'
+    if layout.flavour != 'linux' and (st.get('build') or {}).get('runtime') != layout.build.get('runtime'):
+        return st, 'it needs another Python runtime (install the new version from its release page)'
+    if shell_install(layout) and not shell_ok(st.get('build') or {}):
+        return st, 'it needs desktop app %s or later and this one is %s' % ((st.get('build') or {}).get('shellMin'),
+                                                                         shell_version() or 'unknown')
+    files = st.get('files')
+    if not (isinstance(files, dict) and files):
+        return st, 'its list of files is missing'
+    return st, None
+
+
 def staged_info(update_dir, layout):
     """The staged update (its staged.json) when it is newer than this install, complete and unchanged; else None."""
-    st = read_json(Path(update_dir) / 'staged' / 'staged.json')
-    if not st or st.get('flavour') != layout.flavour or not newer(st.get('version'), layout.version):
-        return None
-    if layout.flavour != 'linux' and (st.get('build') or {}).get('runtime') != layout.build.get('runtime'):
-        return None                             # staged by a copy with another Python runtime (they share the data folder)
-    if shell_install(layout) and not shell_ok(st.get('build') or {}):
-        return None                             # staged by the zip or a newer desktop app: needs a newer shell
-    files = st.get('files')
-    return st if isinstance(files, dict) and files else None
+    st, why = staged_check(update_dir, layout)
+    return st if st and why is None else None
 
 
 def hash_file(path):
@@ -1158,6 +1193,7 @@ def restart_process(chosen=None):
     if parse_version(chosen):
         env[CHOSEN_ENV] = chosen
     cmd = restart_command()
+    stdfds.repair()                         # macstdio-160: a stdin, stdout or stderr gone meanwhile is os.devnull now
     if os.name == 'nt':
         subprocess.Popen(cmd, env=env)
         os._exit(0)

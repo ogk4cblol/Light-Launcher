@@ -122,6 +122,26 @@ export const saveEditorClient = {
     return api<TrophiesData>('GET', `/api/trophies?file=${encodeURIComponent(file)}`);
   },
 
+  getMissions(file: string): Promise<{
+    known: boolean;
+    percent: number | null;
+    chapter: number | null;
+    upNext: string | null;
+    chapters: Array<{ n: number; done: number; of: number; optionalDone: number; optionalOf: number }>;
+    missions: Array<{
+      id: string;
+      title: string;
+      chapter: number;
+      optional: boolean;
+      done: boolean;
+      parts: number;
+      partsDone: number;
+      bio: string | null;
+    }>;
+  }> {
+    return api('GET', `/api/missions?file=${encodeURIComponent(file)}`);
+  },
+
   getItems(file: string): Promise<ItemsData> {
     return api<ItemsData>('GET', `/api/items?file=${encodeURIComponent(file)}`);
   },

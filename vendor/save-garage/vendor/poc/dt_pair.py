@@ -16,6 +16,7 @@ import socket
 import struct
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -26,6 +27,25 @@ HOST_ID = b"020000000001"
 HOST_NAME = b"Save Garage Pairing"
 PREFIX_SIZE = 32
 POWER_BODY_SIZE = 88
+# Save Garage (GitHub #253): with the "keyRetry" option, a PS5 that gives up while its transfer keys are slow (GarlicSaves'
+# queue) doesn't end the pairing: the listener stays, for KEY_RETRY_WINDOW seconds more each time, so the player can pick
+# Save Garage Pairing on the PS5 again, for keyRetry seconds in all. Keys that took KEY_SLOW seconds or more were slow.
+KEY_SLOW = 3.0
+KEY_RETRY_WINDOW = 180
+# The error line's last words: the PS5 asked where to connect but its TCP connection never came (GitHub #333), or any
+# other end of a pairing
+NOT_CONNECTED_HINT = ("Usually this computer's firewall or the network blocks it: allow Save Garage in the firewall for "
+                      "the active network (on Windows, the Private profile), keep the PS5 and this computer on the same "
+                      "router, and use no guest Wi-Fi or VPN.")
+CHECK_HINT = "Check the PS5, your network, and this computer's firewall."
+
+
+class KeysLate(Exception):
+    """A pairing try that ended while, or after, its transfer keys were slow to come; `error` is how it ended."""
+
+    def __init__(self, error):
+        super().__init__(str(error))
+        self.error = error
 
 
 class DeadlineReader:
@@ -92,9 +112,22 @@ def receive_prefix(client, oracle_host, oracle_port, deadline):
     server_value = os.urandom(16)
     client.sendall(server_value + bytes(48))
     client_value = recv_exact(reader, 64)[:16]
-    recv_key, recv_nonce = derive_receive_key(
-        oracle_host, oracle_port, client_value, server_value, deadline
-    )
+    asked = time.monotonic()
+    try:
+        recv_key, recv_nonce = derive_receive_key(
+            oracle_host, oracle_port, client_value, server_value, deadline
+        )
+    except (EOFError, OSError) as exc:          # no keys (in time): TimeoutError is an OSError
+        raise KeysLate(exc) from exc
+    if time.monotonic() - asked >= KEY_SLOW:
+        try:
+            return _read_request(reader, recv_key, recv_nonce, deadline)
+        except (EOFError, OSError) as exc:      # the PS5 gave up while its keys were slow
+            raise KeysLate(exc) from exc
+    return _read_request(reader, recv_key, recv_nonce, deadline)
+
+
+def _read_request(reader, recv_key, recv_nonce, deadline):
     if recv_record(reader, recv_key, recv_nonce, 0):
         raise ValueError("unexpected handshake completion")
     header = recv_record(reader, recv_key, recv_nonce, 1)
@@ -179,10 +212,81 @@ def drop_privileges_from_environment():
     os.setuid(int(uid))
 
 
+def listen_ports(options, discovery_port, command_port):
+    """The ports this pairing listens on: the defaults (UDP 1006, TCP 1004) unless the options name others
+    (discoveryPort, commandPort). Save Garage for Android can't listen below 1024 and names ports above it; the PS5 is
+    told the command port in the discovery answer (host-request-port)."""
+    ports = []
+    for key, default in (("discoveryPort", discovery_port), ("commandPort", command_port)):
+        value = int(options.get(key) or default)
+        if not 1 <= value <= 65535:
+            raise ValueError(f"{key} must be a port number")
+        ports.append(value)
+    return ports
+
+
+def send_past_resets(sock, data, address):
+    """sock.sendto, past ConnectionResetError: on Windows an ICMP "port unreachable" for an earlier datagram (the PS5's
+    answer to an announcement on a port it doesn't search from) is reported on the socket's next send or receive as
+    WSAECONNRESET; macOS and Linux don't report it on a socket that isn't connected. Tried once more, then left."""
+    for _ in range(2):
+        try:
+            sock.sendto(data, address)
+            return
+        except ConnectionResetError:
+            continue
+
+
+def announce(sock, ps5_ip, reply, stop):
+    """Keep sending the discovery answer to the PS5 without waiting for its search (options "announce"), as
+    dt_source.advertise does for a send-back: to every port the PS5 could be searching from, every other second, until
+    stop is set. For a listener that can't hear the PS5's search broadcast to UDP 1006 (a phone, which can't listen on
+    ports below 1024), or for a Windows PC whose pairing heard no search (options "announceAfter", announce_after())."""
+    rounds = 0
+    while not stop.wait(1.0):
+        rounds += 1
+        if rounds % 2:
+            continue
+        try:
+            for port in range(49152, 65536):
+                if stop.is_set():
+                    return
+                send_past_resets(sock, reply, (ps5_ip, port))
+                if port % 512 == 0:
+                    time.sleep(0.002)
+        except OSError as exc:
+            if rounds % 30 == 2:
+                emit("status", message=f"Announcing to the PS5 failed: {exc}")
+
+
+def announce_after(options):
+    """Options "announceAfter" (GitHub #333, Windows): seconds the pairing waits for the PS5's search before it announces
+    itself as "announce" does, or None (never). On some Windows PCs the PS5's search broadcast to UDP 1006 never arrives
+    (sharing on, a Private network, firewall rules in place, virtual adapters off) while everything else gets through,
+    as on a Mac on Wi-Fi, for which dt_source.advertise answers the send-back's search unasked."""
+    value = options.get("announceAfter")
+    if value is None or value is False:
+        return None
+    try:
+        value = float(value)
+    except (TypeError, ValueError):
+        raise ValueError("announceAfter must be a number of seconds") from None
+    if not 0 <= value <= 600:
+        raise ValueError("announceAfter must be between 0 and 600 seconds")
+    return value
+
+
 def pair(options, discovery_port=1006, command_port=1004, bind_ip=None):
     ps5_ip, host_id, system_version, oracle_host, oracle_port, destination, duration = validate_options(options)
+    discovery_port, command_port = listen_ports(options, discovery_port, command_port)
+    fallback_after = None if options.get("announce") else announce_after(options)
     bind_ip = bind_ip or local_ipv4_for(ps5_ip)
-    deadline = time.monotonic() + duration
+    started = time.monotonic()
+    deadline = started + duration
+    try:
+        key_retry = max(0.0, float(options.get("keyRetry") or 0))
+    except (TypeError, ValueError):
+        key_retry = 0.0
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as discovery, \
          socket.socket(socket.AF_INET, socket.SOCK_STREAM) as command:
         discovery.bind(("0.0.0.0", discovery_port))
@@ -191,43 +295,112 @@ def pair(options, discovery_port=1006, command_port=1004, bind_ip=None):
         command.bind(("0.0.0.0" if sys.platform == "darwin" else bind_ip, command_port))
         command.listen(1)
         drop_privileges_from_environment()
-        emit("status", message="Pairing listener ready. Select Save Garage Pairing on the PS5.")
-        searched = False
-        while True:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                break
-            readable, _, _ = select.select(
-                [discovery, command], [], [], min(0.5, remaining)
-            )
-            for ready in readable:
-                if ready is discovery:
-                    packet, address = discovery.recvfrom(4096)
-                    if address[0] != ps5_ip:
-                        continue
-                    reply = discovery_reply(packet.split(b" ", 1)[0], bind_ip, system_version, command_port)
-                    if reply is not None:
-                        discovery.sendto(reply, address)
-                        if not searched:
-                            # the PS5's search got here and was answered: a pairing that still times out was
-                            # stopped on the way back or on TCP 1004, not by a network that keeps devices apart
-                            searched = True
-                            emit("status", message="PS5 search received; Save Garage Pairing answered.")
-                else:
-                    client, address = command.accept()
-                    with client:
+        announcers = []
+
+        def start_announcing():
+            stop = threading.Event()
+            thread = threading.Thread(target=announce, daemon=True, args=(
+                discovery, ps5_ip, discovery_reply(b"SRCH", bind_ip, system_version, command_port), stop))
+            announcers.append((stop, thread))
+            thread.start()
+        try:
+            if options.get("announce"):
+                start_announcing()
+                emit("status", message=f"Announcing Save Garage Pairing to the PS5 (TCP {command_port}, UDP {discovery_port}).")
+            emit("status", message="Pairing listener ready. Select Save Garage Pairing on the PS5.")
+            searched = False
+            fallback_said = False
+            # GitHub #333: the PS5's "where do I connect" request (LAUNCH4) and its TCP connection, for the Pair step's
+            # details and the timeout's text: LAUNCH4 lost, or answered with the TCP connection never arriving
+            asked = asked_said = reached = False
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                if (fallback_after is not None and not searched and time.monotonic() - started >= fallback_after
+                        and all(stop.is_set() for stop, _ in announcers)):
+                    # no search from the PS5 yet (announceAfter): answer it unasked, from the route toward it (the
+                    # adapter whose network has the PS5, also with Hyper-V, VMware or VPN adapters), as a Mac's
+                    # send-back does; also again after the PS5 gave up on slow keys
+                    start_announcing()
+                    if not fallback_said:
+                        fallback_said = True
+                        emit("status", message=f"No search from the PS5 reached this computer in {fallback_after:g} s: "
+                                               f"announcing Save Garage Pairing to the PS5 at {ps5_ip} from {bind_ip} "
+                                               f"(TCP {command_port}, UDP {discovery_port}).")
+                readable, _, _ = select.select(
+                    [discovery, command], [], [], min(0.5, remaining)
+                )
+                for ready in readable:
+                    if ready is discovery:
+                        try:
+                            packet, address = discovery.recvfrom(4096)
+                        except ConnectionResetError:    # Windows: an announcement's "port unreachable" (send_past_resets)
+                            continue
                         if address[0] != ps5_ip:
                             continue
-                        emit("status", message="PS5 connected; reading its Data Transfer request.")
-                        prefix, observed_host_id = receive_prefix(client, oracle_host, oracle_port, deadline)
-                    if observed_host_id != bytes.fromhex(host_id):
-                        raise ValueError("Data Transfer request did not match the selected console")
-                    save_prefix(prefix, destination)
-                    emit("paired")
-                    return
+                        request = packet.split(b" ", 1)[0]
+                        reply = discovery_reply(request, bind_ip, system_version, command_port)
+                        if reply is not None:
+                            send_past_resets(discovery, reply, address)
+                            if not searched:
+                                # the PS5's search got here and was answered: a pairing that still times out was
+                                # stopped on the way back or on TCP 1004, not by a network that keeps devices apart
+                                searched = True
+                                emit("status", message="PS5 search received; Save Garage Pairing answered.")
+                                if fallback_after is not None:
+                                    # its searches arrive: they are answered as before, the announcing isn't needed
+                                    for stop, _ in announcers:
+                                        stop.set()
+                            if request == b"LAUNCH4":
+                                asked = True
+                                if not asked_said:      # once a try: the PS5 may ask more than once
+                                    asked_said = True
+                                    # no "connected" here: job_pair moves to pair_reading on a status line with it
+                                    emit("status", message=f"PS5 asked where to connect; Save Garage Pairing answered "
+                                                           f"{bind_ip}, TCP {command_port}. Waiting for the PS5 to "
+                                                           f"connect on TCP {command_port}.")
+                    else:
+                        client, address = command.accept()
+                        if address[0] == ps5_ip:
+                            reached, asked_said = True, False
+                            for stop, _ in announcers:  # the PS5 found us: no more answers to its ports while it talks
+                                stop.set()
+                        try:
+                            with client:
+                                if address[0] != ps5_ip:
+                                    continue
+                                emit("status", message="PS5 connected; reading its Data Transfer request.")
+                                prefix, observed_host_id = receive_prefix(client, oracle_host, oracle_port, deadline)
+                        except KeysLate as late:
+                            now = time.monotonic()
+                            if not key_retry or now - started >= key_retry:
+                                raise late.error from None
+                            emit("keywait", message="The PS5 stopped waiting for its transfer keys while the key "
+                                                    "service was busy. Select Save Garage Pairing on the PS5 again.")
+                            deadline = max(deadline, min(now + KEY_RETRY_WINDOW, started + key_retry))
+                            if options.get("announce"):     # announce again for the PS5's next search
+                                start_announcing()
+                            continue
+                        if observed_host_id != bytes.fromhex(host_id):
+                            raise ValueError("Data Transfer request did not match the selected console")
+                        save_prefix(prefix, destination)
+                        emit("paired")
+                        return
+        finally:
+            # before the sockets close: the announcing stops here, also when the pairing runs as a thread of a longer
+            # process (the engine's process-free mode, engine/inproc.py), where a closed socket's number is soon reused
+            for stop, thread in announcers:
+                stop.set()
+            for stop, thread in announcers:
+                thread.join(2)
     raise TimeoutError("pairing timed out before the PS5 request arrived; "
                        + ("the PS5's search reached this computer" if searched
-                          else "no search from the PS5 reached this computer"))
+                          else "no search from the PS5 reached this computer")
+                       + (f"; the PS5 connected to this computer on TCP {command_port}" if reached
+                          else f"; the PS5 asked where to connect but never connected to this computer on TCP {command_port}"
+                          if asked else "; the PS5 never asked where to connect" if searched else "")
+                       + (f"; Save Garage announced itself to the PS5 at {ps5_ip} from {bind_ip}" if announcers else ""))
 
 
 def main():
@@ -239,7 +412,8 @@ def main():
         # Do not print the console request, pairing prefix, or account identifier.
         # A timeout's own text says only how far the PS5 got (1.56.0), so it goes in the details.
         why = f": {exc}" if isinstance(exc, TimeoutError) and str(exc).startswith("pairing timed out") else ""
-        emit("error", message=f"Pairing stopped ({type(exc).__name__}{why}). Check the PS5, network, and oracle.")
+        emit("error", message=f"Pairing stopped ({type(exc).__name__}{why}). "
+                              + (NOT_CONNECTED_HINT if "never connected to this computer" in why else CHECK_HINT))
         raise SystemExit(1)
 
 

@@ -62,6 +62,17 @@ def _signer(token, signer):
     return installtoken.Signer(token)
 
 
+class KeyServiceUnavailable(garlic.Unavailable):
+    """HTTP 5xx from the key relay (/relay/keys): its worker is down or busy (503), or the web server in front of it
+    answered with its own error (FRONT_STATUSES). An Unavailable, so the next key service is asked; named as Save Garage's
+    key service, never as GarlicSaves."""
+
+    def __init__(self, status):
+        self.status = status
+        garlic.GarlicError.__init__(self, "Save Garage's key service is unavailable (HTTP %d%s)"
+                                    % (status, ' from the web server' if status in FRONT_STATUSES else ''))
+
+
 class RelayWorker:
     """Derives transfer keys through the official relay. Its interface is the subset of Garlic that OracleRelay uses for
     failover: derive(client_hex, server_hex, ...) -> 40 bytes, plus check(). Needs a token (official build), else every
@@ -69,6 +80,10 @@ class RelayWorker:
     SERVICE = 'the Save Garage relay'
     CONNECT_TIMEOUT = 8
     KEY_TIMEOUT = 20
+    # 1.61.0: after the web server in front of the relay answered with its own error (FRONT_STATUSES), the keys are asked
+    # once more this many seconds later while they are still wanted; then KeyServiceUnavailable, and the next member of
+    # the chain (poolrouting.KeyChain) or GarlicSaves (garlic.OracleRelay) gives them
+    FRONT_WAIT = 2
 
     def __init__(self, url=None, token=None, version='', signer=None):
         self.url = (url or RELAY_URL).rstrip('/')
@@ -90,28 +105,30 @@ class RelayWorker:
         auth = self.signer.sign(body + str(when).encode())              # per-install folds in the install id; else today's
         inst = ['-H', 'X-SG-Install: ' + self.signer.headers()['X-SG-Install']] if self.signer.headers() else []
         # the request bytes go to curl on stdin (--data-binary @-), never on the command line
-        cmd = [self.curl, '-q', '-sS', '-m', str(timeout), '--connect-timeout', str(self.CONNECT_TIMEOUT),
+        cmd = [self.curl, '-q', '-sS'] + garlic.revoke_args(self.curl) + [
+               '-m', str(timeout), '--connect-timeout', str(self.CONNECT_TIMEOUT),
                '-X', 'POST', '-H', 'Content-Type: application/octet-stream',
                '-H', 'X-SG-Time: %d' % when, '-H', 'X-SG-Auth: ' + auth,
-               '-H', 'X-SG-Ver: ' + (self.version or '')[:16]] + inst + ['--data-binary', '@-',
-               '-D', '-', '-o', '-', '-w', r'\n%{http_code}', self.url]
+               '-H', 'X-SG-Ver: ' + (self.version or '')[:16]] + inst + ['--data-binary', '@-'] + list(
+               garlic.ANSWER_ARGS) + ['-o', '-', self.url]
         try:
             r = subprocess.run(cmd, input=body, capture_output=True, timeout=timeout + 10, creationflags=NOWIN)
         except (subprocess.SubprocessError, OSError) as e:
             raise garlic.NetworkError('relay: ' + type(e).__name__)
-        if r.returncode != 0:
+        rc = garlic.curl_exit(r.returncode, r.stdout, cmd)       # an exit 43 after a whole answer is that answer
+        if cut_answer(rc, r.stdout) is not None:                 # an answer before the request was cut (CUT_EXITS)
+            rc = 0
+        if rc != 0:
             raise garlic.NetworkError('relay: curl %d' % r.returncode)
-        out, _, code = r.stdout.rpartition(b'\n')
-        headers, out = _headers(out)            # the response's headers come first (-D -), then the key
-        status = int(code) if code.strip().isdigit() else 0
+        status, headers, out = garlic.parse_response(r.stdout)    # the response's headers (-D -), then the key
         if status == 429:
             raise garlic.RateLimited(429, None)
         if status == 401:                       # the request's time was outside the relay's window: this computer's clock
             raise clock_error(headers.get('date'), 'key request')
         if status == 403:
             raise garlic.KeyDisabled(status)             # the relay refused this build's token
-        if 500 <= status <= 599:
-            raise garlic.Unavailable(status)
+        if 500 <= status <= 599:                # the relay's worker down or busy, or the web server in front of it
+            raise KeyServiceUnavailable(status)
         if status != 200:
             raise garlic.GarlicError('relay: HTTP %d' % status)
         return out
@@ -124,7 +141,16 @@ class RelayWorker:
             raise garlic.GarlicError('relay: a request is 32 bytes')
         if on_request:
             on_request()
-        key = self._post(body, self.KEY_TIMEOUT if timeout is None else max(5, int(timeout)))
+        limit = self.KEY_TIMEOUT if timeout is None else max(5, int(timeout))
+        try:
+            key = self._post(body, limit)
+        except KeyServiceUnavailable as e:
+            if e.status not in FRONT_STATUSES or (wanted is not None and not wanted()):
+                raise
+            time.sleep(self.FRONT_WAIT)         # the web server's own error (1.61.0): once more, then the next service
+            if wanted is not None and not wanted():
+                raise
+            key = self._post(body, limit)
         if len(key) != 40:
             raise garlic.GarlicError('relay: the key is the wrong length')
         return key
@@ -241,6 +267,28 @@ class BackupUnavailable(BackupError, garlic.Unavailable):
         self.status = status
 
 
+# 1.61.0 (players on 1.60.0 and 1.60.1, 13 Dec 2026: "BackupError('backup service: refused the request (HTTP 500)')",
+# the job ended as "internal" after 30 to 50 minutes; another got HTTP 520): answers the web servers in front of the relay
+# give of their own, never the relay itself, which always says why in its one-word body (CODE_RE): nginx's 500 when it
+# ran out of connections, its 502 or 504 when it couldn't reach the relay or waited too long for it, and Cloudflare's
+# 520 to 527 (the connection behind it dropped, was refused or timed out, or its certificate failed). Such an answer
+# with no reason in it is BackupFrontError, tried again (FRONT_WAITS, then FailoverGarlic's free wait), never a refusal.
+FRONT_STATUSES = frozenset((500, 502, 504) + tuple(range(520, 528)))
+
+
+def front_answer(status, code):
+    """Whether an answer is the web server's own error in front of the relay (see FRONT_STATUSES), not the relay's."""
+    return status in FRONT_STATUSES and not code
+
+
+class BackupFrontError(BackupUnavailable, garlic.FrontDown):
+    """The web server in front of the backup service answered with an error of its own (front_answer): unavailable, so
+    tried again, and named as such. seconds: how long such answers went on in a row (None: one answer)."""
+
+    def __init__(self, status, seconds=None):
+        garlic.FrontDown.__init__(self, status, seconds)
+
+
 class BackupNetworkError(BackupError, garlic.NetworkError):
     """No answer from the backup service at all. Its text starts with 'network: '."""
 
@@ -254,9 +302,22 @@ class RelayCrypto:
     STOPPABLE = True                # its jobs take stop= (a threading.Event): set, the request is cut at once
     STATUS_TIMEOUT = 5
     CONNECT_TIMEOUT = 10
-    TIMEOUT = 300                   # seconds for one whole request: sending the save, the job and the answer
+    # 1.60.0 (curl 28 after the 13:58Z relay deploy, on 1.59.5): one request is the upload, the wait for a work place,
+    # the job and the answer's download, under one curl --max-time. It was 300 s, which the relay's own limits could
+    # fill before its answer started (210 s to send the body, then up to 90 s for the wait and the job); the relay now
+    # starts every answer within 240 s of the request's arrival (SG_RELAY_CRYPT_TOTAL) and gives its write 180 s, so
+    # 420 s covers both, and a 32 MiB save on a slow line has its download too. A request that moves no byte for
+    # STALL_TIME seconds is given up at once (curl --speed-limit/--speed-time, as garlic.Garlic's): longer than the
+    # relay is ever silent while it works (its job deadline is 90 s once the body is in), so only a dead connection
+    # trips it, instead of waiting out the whole 420 s.
+    TIMEOUT = 420                   # seconds for one whole request: sending the save, the job and the answer
+    STALL_TIME = 150                # seconds with no byte sent or received before a request is given up
     BUSY_TRIES = 4                  # tries in all while the service says it is busy (with a Retry-After it can wait for)
     BUSY_WAIT = 60                  # the longest Retry-After it waits for
+    # 1.61.0: seconds before each new try after the web server in front of the service answered with its own error
+    # (front_answer); after the last one the request ends with BackupFrontError, and FailoverGarlic's free wait goes on
+    # trying within the queue-wait setting. No new try with busy_tries=1 (a hedge: it ends at once).
+    FRONT_WAITS = (15, 30, 60)
 
     def __init__(self, url=None, token=None, version='', sleep=time.sleep, signer=None):
         self.url = (url or CRYPT_URL).rstrip('/')
@@ -286,14 +347,16 @@ class RelayCrypto:
         token, no answer, an older relay without the endpoint, too many asks). Sends no token and nothing of a save."""
         if not self.token:
             return 'unknown'
-        cmd = [self.curl, '-q', '-sS', '-m', str(self.STATUS_TIMEOUT), '--connect-timeout', str(self.STATUS_TIMEOUT),
-               '-H', 'Accept: application/json', '-o', '-', '-w', r'\n%{http_code}', self.status_url()]
+        cmd = [self.curl, '-q', '-sS'] + garlic.revoke_args(self.curl) + [
+               '-m', str(self.STATUS_TIMEOUT), '--connect-timeout', str(self.STATUS_TIMEOUT),
+               '-H', 'Accept: application/json'] + list(garlic.ANSWER_ARGS) + ['-o', '-', self.status_url()]
         try:
-            r = subprocess.run(cmd, capture_output=True, timeout=self.STATUS_TIMEOUT + 5, creationflags=NOWIN)
+            r = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, timeout=self.STATUS_TIMEOUT + 5,
+                               creationflags=NOWIN)
         except (subprocess.SubprocessError, OSError):
             return 'unknown'
-        out, _, code = r.stdout.rpartition(b'\n')
-        if r.returncode != 0 or code.strip() != b'200':
+        code, _h, out = garlic.parse_response(r.stdout)
+        if garlic.curl_exit(r.returncode, r.stdout, cmd) != 0 or code != 200:
             return 'unknown'
         try:
             v = __import__('json').loads(out[:4096]).get('crypt')
@@ -361,9 +424,11 @@ class RelayCrypto:
     # ---- the request
     def _call(self, op, src, ctype, name, account, dest, on_status, busy_tries=None, stop=None):
         """POST the file src to the relay, signed, and leave a 200's body at dest. Waits and tries again while the relay
-        says it is busy (up to busy_tries or BUSY_TRIES tries, BUSY_WAIT seconds a wait); raises the Backup* errors
-        otherwise. stop, when set, cuts the request or the wait at once (garlic.Cancelled)."""
+        says it is busy (up to busy_tries or BUSY_TRIES tries, BUSY_WAIT seconds a wait), and after each FRONT_WAITS gap
+        while the web server in front of it answers with its own error (front_answer: BackupFrontError after the last);
+        raises the Backup* errors otherwise. stop, when set, cuts the request or the wait at once (garlic.Cancelled)."""
         tries = max(1, busy_tries or self.BUSY_TRIES)
+        front_waits = () if busy_tries == 1 else self.FRONT_WAITS
         if not self.available():
             raise garlic.NotSignedIn()
         h = hashlib.sha256()
@@ -371,7 +436,9 @@ class RelayCrypto:
             for part in iter(lambda: f.read(1024 * 1024), b''):
                 h.update(part)
         digest = h.hexdigest()
-        for attempt in range(1, tries + 1):
+        attempt, fronts, front_since = 0, 0, None
+        while True:
+            attempt += 1
             if on_status:
                 on_status("sent to Save Garage's backup service")
             if stop is not None and stop.is_set():
@@ -388,20 +455,37 @@ class RelayCrypto:
             code = body.strip() if CODE_RE.match(body.strip()) else b''
             wait = retry_after(headers.get('retry-after'))
             if status in (429, 503) and code in (b'busy', b'rate_limited') and wait is not None \
-                    and wait <= self.BUSY_WAIT and attempt < tries:
+                    and wait <= self.BUSY_WAIT and attempt - fronts < tries:
                 if on_status:
                     on_status("Save Garage's backup service is busy, trying again in %d s" % wait)
-                if stop is None or self.sleep is not time.sleep:
-                    self.sleep(wait)
-                elif stop.wait(wait):
-                    raise garlic.Cancelled()
-                if stop is not None and stop.is_set():
-                    raise garlic.Cancelled()
+                self._pause(wait, stop)
                 continue
+            if front_answer(status, code):      # 1.61.0: the web server's own error in front of the service
+                front_since = time.monotonic() if front_since is None else front_since
+                if fronts < len(front_waits):
+                    wait = front_waits[fronts]
+                    fronts += 1
+                    if on_status:
+                        on_status("Save Garage's backup service couldn't be reached (HTTP %d from the web server), "
+                                  'trying again in %d s' % (status, wait))
+                    self._pause(wait, stop)
+                    continue
+                raise BackupFrontError(status, time.monotonic() - front_since if fronts else None)
             raise self._error(status, code.decode('ascii'), headers.get('date'))
+
+    def _pause(self, wait, stop):
+        """Wait `wait` seconds before the next try; stop, when set, ends the wait at once (garlic.Cancelled)."""
+        if stop is None or self.sleep is not time.sleep:
+            self.sleep(wait)
+        elif stop.wait(wait):
+            raise garlic.Cancelled()
+        if stop is not None and stop.is_set():
+            raise garlic.Cancelled()
 
     @staticmethod
     def _error(status, code, date=None):
+        if front_answer(status, code):          # 1.61.0: the web server in front of it, not the service (FRONT_STATUSES)
+            return BackupFrontError(status)
         if status == 429:
             return BackupUnavailable(status, 'busy (too many requests from this computer)')
         if status == 503:
@@ -431,18 +515,30 @@ class RelayCrypto:
             conf.append('header = "X-SG-Name: %s"' % name)
         if account:
             conf.append('header = "X-SG-Account: %s"' % account)
-        cmd = [self.curl, '-q', '-sS', '-m', str(self.TIMEOUT), '--connect-timeout', str(self.CONNECT_TIMEOUT),
-               '-X', 'POST', '--data-binary', '@' + str(src), '-D', '-', '-o', str(dest), '-w', r'\n%{http_code}',
+        # on Windows curl runs in the result's folder and gets both files from there (garlic.curl_file), so a folder name
+        # Windows' curl can't take never reaches it (1.57.0)
+        got, cwd = garlic.curl_file(dest)
+        sent = garlic.curl_file(src, cwd)[0] if cwd else str(src)
+        got = got if cwd else str(dest)
+        cmd = [self.curl, '-q', '-sS'] + garlic.revoke_args(self.curl) + [
+               '-m', str(self.TIMEOUT), '--connect-timeout', str(self.CONNECT_TIMEOUT),
+               '--speed-limit', '1', '--speed-time', str(self.STALL_TIME),
+               '-X', 'POST', '--data-binary', '@' + sent] + list(garlic.ANSWER_ARGS) + ['-o', got,
                '-K', '-', self.url]
         try:
-            out, err, returncode = run_stoppable(cmd, ''.join(c + '\n' for c in conf).encode('ascii'), self.TIMEOUT + 15, stop)
+            out, err, returncode = run_stoppable(cmd, ''.join(c + '\n' for c in conf).encode('ascii'), self.TIMEOUT + 15, stop,
+                                                 cwd=cwd)
         except (subprocess.SubprocessError, OSError) as e:
             raise BackupNetworkError('network: backup service: ' + type(e).__name__) from None
+        returncode = garlic.curl_exit(returncode, out, cmd, cwd)  # an exit 43 after a whole answer is that answer
+        cut = cut_answer(returncode, out, dest)
+        if cut is not None:                     # answered before it took the whole save, then cut (CUT_EXITS): that answer
+            returncode = 0
+        if returncode in garlic.LOCAL_FILE_EXITS:   # the save or the result's file on this computer, not the service
+            raise garlic.LocalFileError(returncode, str(dest if returncode == 23 else src))
         if returncode != 0:
             raise BackupNetworkError('network: backup service: curl %d' % returncode)
-        out, _, code = out.rpartition(b'\n')
-        headers, out = _headers(out)
-        status = int(code) if code.strip().isdigit() else 0
+        status, headers, _out = garlic.parse_response(out)
         body = b''
         if status != 200:
             try:
@@ -450,34 +546,61 @@ class RelayCrypto:
                     body = f.read(64)
             except OSError:
                 pass
+            if cut is not None:
+                body = cut_code(status, headers, body)
         return status, headers, body
 
 
-def _headers(out):
-    """curl's -D - output at the start of out: (the last response's headers with lower-case names, what follows them).
-    The last response's count (a 100 Continue can come first)."""
-    headers, m = {}, garlic.Garlic.HEAD.match(out)
-    while m:
-        headers = {}
-        for line in m.group(0).splitlines()[1:]:
-            k, colon, v = line.partition(b':')
-            if colon:
-                headers[k.strip().lower().decode('latin-1')] = v.strip().decode('latin-1')
-        out = out[m.end():]; m = garlic.Garlic.HEAD.match(out)
-    return headers, out
+# 1.60.0 (GitHub #359, on 1.59.5): GarlicSaves answered 502, the backup service said busy, and then the job ended with
+# "garlic_unreachable network: backup service: curl 55". The relay answers busy (503, Retry-After: 30), rate limited
+# (429), switched off, or a refusal of the request's headers (401, 403, 411, 413, ...) before it reads the save, and then
+# closes the connection; with the save still being sent (HTTP/2 through Cloudflare) curl prints that answer's status line
+# and headers and exits with a send or receive error (garlic.CUT_EXITS: 16, 55, 56, 92), as GarlicSaves' cut answers did
+# (garlic.cut_answer, 1.59.4). That read as "no answer at all", so a busy backup ended the job as GarlicSaves unreachable
+# instead of being tried again in 30 s. Such an answer is now used as it is, and noted for Show details.
+CUT_USED = "curl exit %d after Save Garage's backup service answered HTTP %d before taking the whole request, used"
+
+
+def cut_answer(returncode, out, body_file=None):
+    """The HTTP status of the answer the relay gave before a send or receive error cut the request (garlic.CUT_EXITS),
+    or None (any other exit, or no such answer in curl's output). A 4xx or 5xx counts from its status line and headers
+    alone (the relay's few-letter reason may not have arrived: cut_code); a 2xx only when all of it came through
+    (garlic.complete_response: body_file is where -o put the body, None for standard output). Noted for Show details."""
+    if returncode not in garlic.CUT_EXITS or not garlic.HEAD.search(out or b''):
+        return None
+    status = garlic.parse_response(out)[0]
+    if not (400 <= status <= 599 or 200 <= status <= 299 and garlic.complete_response(out, body_file)):
+        return None
+    garlic.note_http(CUT_USED % (returncode, status))
+    return status
+
+
+def cut_code(status, headers, body):
+    """The relay's reason for a cut answer (cut_answer): its body when all of it came through (as long as its
+    Content-Length says), else what the answer itself says: a 503 or 429 with a Retry-After is the relay's busy or
+    rate_limited (its "off" and a worker that is down come without one), anything else has no reason."""
+    length = headers.get('content-length', '').strip()
+    if body and CODE_RE.match(body.strip()) and (not length.isdigit() or int(length) == len(body)):
+        return body
+    if retry_after(headers.get('retry-after')) is not None:
+        return {503: b'busy', 429: b'rate_limited'}.get(status, b'')
+    return b''
 
 
 def retry_after(value):
     return garlic.retry_after(value)
 
 
-def run_stoppable(cmd, stdin, timeout, stop=None):
+def run_stoppable(cmd, stdin, timeout, stop=None, cwd=None):
     """subprocess.run(cmd) with stdin, its output captured, ended at `timeout` seconds (subprocess.TimeoutExpired) or as
-    soon as stop is set (the process is killed, garlic.Cancelled). Returns (stdout, stderr, return code)."""
+    soon as stop is set (the process is killed, garlic.Cancelled). Returns (stdout, stderr, return code). cwd: the
+    folder it runs in, when given."""
+    where = {'cwd': cwd} if cwd else {}
     if stop is None:
-        r = subprocess.run(cmd, input=stdin, capture_output=True, timeout=timeout, creationflags=NOWIN)
+        r = subprocess.run(cmd, input=stdin, capture_output=True, timeout=timeout, creationflags=NOWIN, **where)
         return r.stdout, r.stderr, r.returncode
-    p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=NOWIN)
+    p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=NOWIN,
+                         **where)
     box = {}
 
     def talk():

@@ -30,6 +30,12 @@ const api = {
   // Game & Runtime
   launchGame: (withoutMods?: boolean) => ipcRenderer.invoke('game:launch', withoutMods),
   stopGame: () => ipcRenderer.invoke('game:stop'),
+  vodkaInstall: (tag?: string) => ipcRenderer.invoke('vodka:install', tag),
+  vodkaPrepareShaders: () => ipcRenderer.invoke('vodka:prepare-shaders'),
+  vodkaPcSetup: () => ipcRenderer.invoke('vodka:pc-setup'),
+  vodkaImportSaves: () => ipcRenderer.invoke('vodka:import-saves'),
+  vodkaToggleMod: (modPath: string, enabled: boolean) => ipcRenderer.invoke('vodka:toggle-mod', modPath, enabled),
+  vodkaOpenMods: () => ipcRenderer.invoke('vodka:open-mods'),
   verifyInstallation: () => ipcRenderer.invoke('runtime:verify'),
   checkLarpUpdates: () => ipcRenderer.invoke('runtime:check-updates'),
   installLarpPlan: (targetVersion?: string) => ipcRenderer.invoke('runtime:install-plan', targetVersion),
