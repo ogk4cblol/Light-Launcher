@@ -994,21 +994,23 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
             <div className="toggle-row">
               <div>
-                <div style={{ fontWeight: 600, fontSize: 13.5 }}>Automatically install LarpCity runtime updates</div>
-                <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>Off by default — always asks before changing your runtime.</div>
+                <div style={{ fontWeight: 600, fontSize: 13.5 }}>Automatically install runtime updates</div>
+                <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                  Off by default. When enabled, installs available updates for VODKA, LarpCity, LarpCity AMD, and Darner without starting the game.
+                </div>
               </div>
               <ToggleSwitch
                 checked={s.autoInstallUpdates}
                 onChange={(v) => onUpdate({ autoInstallUpdates: v })}
-                ariaLabel="Automatically install updates"
+                ariaLabel="Automatically install runtime updates"
               />
             </div>
           </div>
 
           <div className="panel">
-            <div className="form-grid" style={{ marginBottom: 14 }}>
+            <div className="form-grid">
               <div className="field">
-                <label>LarpCity Release Channel</label>
+                <label>Runtime release channel</label>
                 <CustomSelect
                   value={s.releaseChannel}
                   onChange={(v) => onUpdate({ releaseChannel: v as 'stable' | 'experimental' })}
@@ -1025,11 +1027,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </div>
               </div>
             </div>
-            <div className="btn-row">
-              <button className="btn" onClick={onCheckUpdates}>
-                <RefreshCw size={14} /> Check for LarpCity Runtime Updates
-              </button>
-            </div>
           </div>
         </>
       )}
@@ -1038,7 +1035,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <div className="panel">
           <div className="toggle-row">
             <div>
-              <div style={{ fontWeight: 600, fontSize: 13.5 }}>Automatic backup before LarpCity updates</div>
+              <div style={{ fontWeight: 600, fontSize: 13.5 }}>Automatic backup before runtime updates</div>
               <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>Archives your active saves before applying any runtime update.</div>
             </div>
             <ToggleSwitch

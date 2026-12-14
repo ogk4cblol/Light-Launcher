@@ -279,7 +279,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   onOpenRuntimeManager();
                 }}
               >
-                <SlidersHorizontal size={14} /> Manage Runtimes (LarpCity &amp; Darner)
+                <SlidersHorizontal size={14} /> Manage runtimes
               </button>
               <button
                 className="dropdown-item"

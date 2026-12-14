@@ -123,67 +123,84 @@ export default function App() {
     async (silent = false) => {
       const inspected = await refreshRuntimeInspection();
       const res = await window.lightLauncher.checkLarpUpdates();
-      if (res.error) {
-        if (!silent) pushToast(res.error, 'error', 'Update Check Failed');
-        return;
-      }
       const snap = await window.lightLauncher.getState();
-      const activeRt: RuntimeId = snap.settings.activeRuntime || 'larpcity';
-      if (activeRt === 'darner') {
-        if (inspected?.darner?.updateAvailable) {
+      const larpPlan = inspected?.larp?.plan || res.plan;
+      const larpReady = Boolean(
+        inspected?.larp?.installed &&
+          inspected.larp.updateAvailable &&
+          larpPlan?.resolvable &&
+          !snap.settings.skippedLarpVersions.includes(larpPlan.targetVersion)
+      );
+      const amdReady = Boolean(
+        inspected?.larpAmd?.installed && inspected.larpAmd.updateAvailable && inspected.larpAmd.plan?.resolvable
+      );
+      const vodkaReady = Boolean(inspected?.vodka?.installed && inspected.vodka.updateAvailable);
+      const darnerReady = Boolean(inspected?.darner?.status.installed && inspected.darner.updateAvailable);
+      const available: string[] = [];
+      if (larpReady && larpPlan) available.push(`LarpCity ${larpPlan.targetVersion}`);
+      if (amdReady) available.push(`LarpCity AMD ${inspected?.larpAmd?.latestVersion || inspected?.larpAmd?.plan.targetVersion}`);
+      if (vodkaReady) available.push(`VODKA ${inspected?.vodka?.latestVersion || 'update'}`);
+      if (darnerReady) available.push(`Darner ${inspected?.darner?.latestRelease?.tagName || 'update'}`);
+
+      if (snap.settings.autoInstallUpdates && available.length > 0) {
+        if (snap.gameRunning || snap.gameLaunching) {
           if (!silent) {
-            pushToast(
-              `Darner ${inspected.darner.latestRelease?.tagName || 'update'} is available.`,
-              'info',
-              'Darner Update Available'
-            );
-            setRuntimeManagerOpen(true);
+            pushToast('Runtime updates are ready and will install after the game closes.', 'info', 'Runtime Updates');
           }
-        } else if (!silent) {
-          pushToast('Darner runtime is up to date.', 'success');
+          return;
+        }
+        const installed: string[] = [];
+        try {
+          if (larpReady && larpPlan) {
+            await window.lightLauncher.installLarpPlan(larpPlan.targetVersion);
+            installed.push(`LarpCity ${larpPlan.targetVersion}`);
+            setPendingUpdate(null);
+          }
+          if (amdReady) {
+            const amd = await window.lightLauncher.installLarpAmdPlan();
+            installed.push(`LarpCity AMD ${amd.finalVersion}`);
+          }
+          if (vodkaReady) {
+            const vodka = await window.lightLauncher.vodkaInstall(inspected?.vodka?.latestVersion || undefined);
+            installed.push(`VODKA ${vodka.version}`);
+          }
+          if (darnerReady) {
+            const darner = await window.lightLauncher.darnerInstall();
+            installed.push(`Darner ${darner.version}`);
+          }
+          await refreshState();
+          await refreshRuntimeInspection();
+          if (installed.length > 0) {
+            pushToast(`Installed runtime updates: ${installed.join(', ')}. The game was not started.`, 'success', 'Runtime Updates');
+          }
+        } catch (e) {
+          pushToast(e instanceof Error ? e.message : String(e), 'error', 'Runtime Update Failed');
         }
         return;
       }
-      if (activeRt === 'vodka') {
-        if (inspected?.vodka?.updateAvailable) {
-          if (!silent) {
-            pushToast(`VODKA ${inspected.vodka.latestVersion || 'update'} is available.`, 'info', 'VODKA Update Available');
-            setRuntimeManagerOpen(true);
-          }
-        } else if (!silent) {
-          pushToast('VODKA runtime is up to date.', 'success');
-        }
-        return;
+
+      if (larpReady && larpPlan) {
+        setPendingUpdate(larpPlan);
+        if (!silent) setShowUpdateModal(true);
       }
-      if (activeRt === 'larp-amd') {
-        if (inspected?.larpAmd?.updateAvailable) {
-          if (!silent) {
-            pushToast(
-              `LarpCity AMD ${inspected.larpAmd.latestVersion || 'update'} is available.`,
-              'info',
-              'LarpCity AMD Update Available'
-            );
-            setRuntimeManagerOpen(true);
+
+      if (!silent) {
+        if (available.length === 0) {
+          if (res.error && !inspected) {
+            pushToast(res.error, 'error', 'Update Check Failed');
+            return;
           }
-        } else if (!silent) {
-          pushToast('LarpCity AMD runtime is up to date.', 'success');
+          pushToast('VODKA, LarpCity, LarpCity AMD, and Darner are up to date.', 'success', 'Runtime Updates');
+          return;
         }
-        return;
-      }
-      if (res.plan && res.plan.resolvable) {
-        const isNewer = res.plan.targetVersion !== snap.runtimeVersion;
-        const isSkipped = snap.settings.skippedLarpVersions.includes(res.plan.targetVersion);
-        if (isNewer && !isSkipped) {
-          setPendingUpdate(res.plan);
-          if (!silent) setShowUpdateModal(true);
-        } else if (!silent) {
-          pushToast('LarpCity runtime is up to date.', 'success');
+        const others = available.filter((name) => !name.startsWith('LarpCity '));
+        if (others.length > 0 || !larpReady) {
+          pushToast(`Updates available: ${available.join(', ')}.`, 'info', 'Runtime Updates');
+          if (others.length > 0) setRuntimeManagerOpen(true);
         }
-      } else if (!silent) {
-        pushToast(res.plan?.errorReason || 'No compatible binary releases currently published on GitHub.', 'info');
       }
     },
-    [pushToast, refreshRuntimeInspection]
+    [pushToast, refreshRuntimeInspection, refreshState]
   );
 
   useEffect(() => {
@@ -453,6 +470,7 @@ export default function App() {
   const hasAnyRuntimeUpdate = Boolean(
     (pendingUpdate && pendingUpdate.resolvable && pendingUpdate.targetVersion !== state.runtimeVersion) ||
       runtimeInspection?.larpAmd?.updateAvailable ||
+      runtimeInspection?.vodka?.updateAvailable ||
       runtimeInspection?.darner?.updateAvailable
   );
 

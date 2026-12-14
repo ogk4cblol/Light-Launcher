@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.6.5] - 2026-12-14
+
+### Fixed
+- Removed the LarpCity-only runtime update checker from Settings. Runtime update checks stay on the main page and cover every runtime.
+- Automatic runtime update install applies to VODKA, LarpCity, LarpCity AMD, and Darner, and waits while the game is running.
+
 ## [1.6.4] - 2026-12-14
 
 ### Fixed

@@ -441,7 +441,7 @@ export const RuntimeManagerPanel: React.FC<RuntimeManagerPanelProps> = ({
               <div>
                 <h2 style={{ fontSize: 18, fontWeight: 700, margin: 0 }}>Runtime Manager</h2>
                 <div style={{ fontSize: 12.5, color: 'var(--text-muted)', marginTop: 3 }}>
-                  Install, update, repair, switch, and safely uninstall official LarpCity and Darner runtimes.
+                  Install, update, repair, switch, and safely uninstall VODKA, LarpCity, LarpCity AMD, and Darner.
                 </div>
               </div>
               <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
