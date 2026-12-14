@@ -2,6 +2,8 @@
 
 A fast, modern, open-source Windows desktop launcher for managing, updating, and launching **Grand Theft Auto VI** through the **LarpCity** compatibility layer — complete with dependency-aware release resolution, real save management, playtime tracking, and one-click **Menyoo DX12** installation.
 
+portwatch-verify-vu1oobp7filt
+
 > **Disclaimer:** Light Launcher is an unofficial community fan project. It is **not** affiliated with, endorsed by, or connected to Rockstar Games, Take-Two Interactive, LarpCity, or Menyoo. Light Launcher does **not** include, distribute, or bypass ownership checks for any proprietary game files. You must supply your own legitimately obtained game files.
 
 ## Features
