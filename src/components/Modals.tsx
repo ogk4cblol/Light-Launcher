@@ -570,7 +570,7 @@ export const OnboardingWizard: React.FC<{
                 <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
                   {state.menyoo.installed
                     ? `Already installed (${state.menyoo.installedVersion}).`
-                    : 'Downloads the latest official Menyoo DX12 release into LarpCity\\bin.'}
+                    : 'Downloads the latest official Menyoo DX12 release into every installed runtime.'}
                 </div>
               </div>
               <ToggleSwitch

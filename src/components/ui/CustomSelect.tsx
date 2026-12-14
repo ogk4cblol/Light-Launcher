@@ -75,10 +75,12 @@ export function CustomSelect<T extends string = string>({
     const vh = window.innerHeight;
     const width = Math.max(rect.width, 160);
     const left = Math.max(8, Math.min(rect.left, vw - width - 8));
-    const spaceBelow = vh - rect.bottom - gap - 12;
-    const spaceAbove = rect.top - gap - 12;
-    const flip = spaceBelow < 180 && spaceAbove > spaceBelow;
-    const maxHeight = Math.max(120, Math.min(300, flip ? spaceAbove : spaceBelow));
+    const spaceBelow = Math.max(0, vh - rect.bottom - gap - 12);
+    const spaceAbove = Math.max(0, rect.top - gap - 12);
+    const needed = Math.min(300, Math.max(44, filtered.length * 38 + (searchable ? 42 : 0) + 12));
+    const flip = spaceBelow < needed && spaceAbove > spaceBelow;
+    const available = flip ? spaceAbove : spaceBelow;
+    const maxHeight = Math.max(72, Math.min(300, available || 72));
     setCoords({
       top: flip ? rect.top - gap : rect.bottom + gap,
       left,

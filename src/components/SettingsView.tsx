@@ -190,10 +190,37 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
             </div>
             <div className="field">
-              <label>Active LarpCity Runtime Directory</label>
+              <label>LarpCity Runtime Directory</label>
               <div className="path-row">
                 <input className="input" value={s.larpDir} readOnly title={s.larpDir} />
                 <button className="btn" onClick={() => pickAndSet('larpDir', 'Select LarpCity Folder')}>
+                  <FolderOpen size={14} /> Browse
+                </button>
+              </div>
+            </div>
+            <div className="field">
+              <label>LarpCity AMD Runtime Directory</label>
+              <div className="path-row">
+                <input className="input" value={s.larpAmdDir} readOnly title={s.larpAmdDir} />
+                <button className="btn" onClick={() => pickAndSet('larpAmdDir', 'Select LarpCity AMD Folder')}>
+                  <FolderOpen size={14} /> Browse
+                </button>
+              </div>
+            </div>
+            <div className="field">
+              <label>VODKA Runtime Directory</label>
+              <div className="path-row">
+                <input className="input" value={s.vodkaDir} readOnly title={s.vodkaDir} />
+                <button className="btn" onClick={() => pickAndSet('vodkaDir', 'Select VODKA Folder')}>
+                  <FolderOpen size={14} /> Browse
+                </button>
+              </div>
+            </div>
+            <div className="field">
+              <label>Darner Runtime Directory</label>
+              <div className="path-row">
+                <input className="input" value={s.darnerDir} readOnly title={s.darnerDir} />
+                <button className="btn" onClick={() => pickAndSet('darnerDir', 'Select Darner Folder')}>
                   <FolderOpen size={14} /> Browse
                 </button>
               </div>
@@ -412,14 +439,30 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     options={['default', '70', '80', '90', '100', '110', '120'].map((r) => ({ value: r, label: r }))}
                   />
                 </div>
-                <div className="field">
-                  <label>Frame Warp</label>
-                  <CustomSelect
-                    value={s.vodkaFrameWarp || 'off'}
-                    onChange={(v) => onUpdate({ vodkaFrameWarp: v })}
-                    options={['off', 'on'].map((r) => ({ value: r, label: r }))}
-                  />
-                </div>
+            <div className="field">
+              <label>Frame Warp</label>
+              <CustomSelect
+                value={s.vodkaFrameWarp || 'off'}
+                onChange={(v) => onUpdate({ vodkaFrameWarp: v })}
+                options={['default', 'off', 'on'].map((r) => ({ value: r, label: r }))}
+              />
+            </div>
+            <div className="field">
+              <label>Panel scale</label>
+              <CustomSelect
+                value={s.vodkaPanelScale || 'default'}
+                onChange={(v) => onUpdate({ vodkaPanelScale: v })}
+                options={['default', '75%', '100%', '125%', '150%', '200%'].map((r) => ({ value: r, label: r }))}
+              />
+            </div>
+            <div className="field">
+              <label>Upscaler sharpening</label>
+              <CustomSelect
+                value={s.vodkaUpscalerSharpening || 'default'}
+                onChange={(v) => onUpdate({ vodkaUpscalerSharpening: v })}
+                options={['default', 'off', '0.1', '0.2', '0.3', '0.4', '0.5', '0.6', '0.7', '0.8', '0.9', '1'].map((r) => ({ value: r, label: r }))}
+              />
+            </div>
                 {s.activeRuntime === 'vodka' && (
                 <>
                 <div className="field">
@@ -505,6 +548,78 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </div>
                 <ToggleSwitch checked={s.vodkaDsHaptics !== false} onChange={(v) => onUpdate({ vodkaDsHaptics: v })} ariaLabel="DualSense haptics" />
               </div>
+              <div className="toggle-row">
+                <div>
+                  <div style={{ fontWeight: 600, fontSize: 13.5 }}>Weather fix</div>
+                </div>
+                <ToggleSwitch checked={Boolean(s.vodkaWeatherFix)} onChange={(v) => onUpdate({ vodkaWeatherFix: v })} ariaLabel="Weather fix" />
+              </div>
+              <div className="toggle-row">
+                <div>
+                  <div style={{ fontWeight: 600, fontSize: 13.5 }}>Lazy pipelines</div>
+                </div>
+                <ToggleSwitch checked={Boolean(s.vodkaLazyPipelines)} onChange={(v) => onUpdate({ vodkaLazyPipelines: v })} ariaLabel="Lazy pipelines" />
+              </div>
+              <div className="toggle-row">
+                <div>
+                  <div style={{ fontWeight: 600, fontSize: 13.5 }}>Hide pipeline banner</div>
+                </div>
+                <ToggleSwitch checked={Boolean(s.vodkaHidePipelineBanner)} onChange={(v) => onUpdate({ vodkaHidePipelineBanner: v })} ariaLabel="Hide pipeline banner" />
+              </div>
+              <div className="toggle-row">
+                <div>
+                  <div style={{ fontWeight: 600, fontSize: 13.5 }}>Disable native mods</div>
+                </div>
+                <ToggleSwitch checked={Boolean(s.vodkaDisableNativeMods)} onChange={(v) => onUpdate({ vodkaDisableNativeMods: v })} ariaLabel="Disable native mods" />
+              </div>
+              <div className="form-grid" style={{ marginTop: 12 }}>
+                <div className="field">
+                  <label>Ray tracing</label>
+                  <CustomSelect
+                    value={s.vodkaRt || 'hardware'}
+                    onChange={(v) => onUpdate({ vodkaRt: v })}
+                    options={[
+                      { value: 'hardware', label: 'Hardware' },
+                      { value: 'software', label: 'Software' },
+                      { value: 'off', label: 'Off' }
+                    ]}
+                  />
+                </div>
+                <div className="field">
+                  <label>DualSense trigger strength</label>
+                  <CustomSelect
+                    value={s.vodkaDsTriggerStrength || 'strong'}
+                    onChange={(v) => onUpdate({ vodkaDsTriggerStrength: v })}
+                    options={[
+                      { value: 'weak', label: 'Weak' },
+                      { value: 'medium', label: 'Medium' },
+                      { value: 'strong', label: 'Strong' }
+                    ]}
+                  />
+                </div>
+                <div className="field">
+                  <label>DualSense lightbar</label>
+                  <CustomSelect
+                    value={s.vodkaDsLightbar || 'dynamic'}
+                    onChange={(v) => onUpdate({ vodkaDsLightbar: v })}
+                    options={[
+                      { value: 'dynamic', label: 'Dynamic' },
+                      { value: 'off', label: 'Off' }
+                    ]}
+                  />
+                </div>
+                <div className="field">
+                  <label>Game language</label>
+                  <CustomSelect
+                    value={s.vodkaGameLanguage || 'auto'}
+                    onChange={(v) => onUpdate({ vodkaGameLanguage: v })}
+                    options={[
+                      { value: 'auto', label: 'Auto' },
+                      { value: 'en', label: 'English' }
+                    ]}
+                  />
+                </div>
+              </div>
               </>
               )}
             </div>
@@ -535,10 +650,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               />
             </div>
             <div className="field">
-              <label>Frame Rate Target (options.ini)</label>
+              <label>Frame Rate Target</label>
               <CustomSelect
-                value={s.frameRate}
-                onChange={(v) => onUpdate({ frameRate: v as '30' | '40' | '60' })}
+                value={s.vodkaFrameRate || s.frameRate}
+                onChange={(v) => onUpdate({ frameRate: v as '30' | '40' | '60', vodkaFrameRate: v })}
                 options={[
                   { value: '30', label: '30 FPS' },
                   { value: '40', label: '40 FPS' },
@@ -558,9 +673,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <div className="field">
               <label>Output Resolution (settings.ini)</label>
               <CustomSelect
-                value={s.resolution}
-                onChange={(v) => onUpdate({ resolution: v })}
-                options={['default', '3840x2160', '3440x1440', '2560x1440', '1920x1080', '1664x936', '1280x720'].map((r) => ({
+                value={s.resolution || s.vodkaResolution || 'default'}
+                onChange={(v) => onUpdate({ resolution: v, vodkaResolution: v })}
+                options={['default', '3840x2160', '3440x1440', '2560x1440', '1920x1080', '1920x1200', '1664x936', '1280x800', '1280x720'].map((r) => ({
                   value: r,
                   label: r
                 }))}
@@ -591,6 +706,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 value={s.frameGeneration}
                 onChange={(v) => onUpdate({ frameGeneration: v })}
                 options={['default', 'off', '2x', '3x', '4x', '5x', '6x'].map((v) => ({ value: v, label: v }))}
+              />
+            </div>
+            <div className="field">
+              <label>Frame Generator</label>
+              <CustomSelect
+                value={s.frameGenerator || 'default'}
+                onChange={(v) => onUpdate({ frameGenerator: v })}
+                options={['default', 'dlss', 'fsr', 'xess'].map((v) => ({ value: v, label: v.toUpperCase() }))}
+              />
+            </div>
+            <div className="field">
+              <label>HDR</label>
+              <CustomSelect
+                value={s.hdr || 'default'}
+                onChange={(v) => onUpdate({ hdr: v })}
+                options={['default', 'off', 'on'].map((v) => ({ value: v, label: v }))}
               />
             </div>
             <div className="field">

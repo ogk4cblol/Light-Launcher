@@ -17,7 +17,12 @@ export class MenyooManager {
   private cachedLatest: GitHubRelease | null = null;
 
   private getBinDir(larpDir: string): string {
+    if (larpDir.startsWith('direct:')) return larpDir.slice('direct:'.length);
     return path.join(larpDir, 'bin');
+  }
+
+  private stageRoot(larpDir: string): string {
+    return larpDir.startsWith('direct:') ? larpDir.slice('direct:'.length) : larpDir;
   }
 
   private getManifestPath(larpDir: string): string {
@@ -159,8 +164,12 @@ export class MenyooManager {
     repoSlug?: string;
     onLog: (msg: string) => void;
   }): Promise<MenyooStatus> {
-    if (!params.larpDir || !fs.existsSync(path.join(params.larpDir, 'bin', 'larp.exe'))) {
-      throw new Error('LarpCity runtime must be installed before installing Menyoo DX12.');
+    const installFolder = this.getBinDir(params.larpDir);
+    if (!params.larpDir || !fs.existsSync(installFolder)) {
+      throw new Error('Install VODKA, LarpCity, LarpCity AMD, or Darner before installing Menyoo DX12.');
+    }
+    if (!params.larpDir.startsWith('direct:') && !fs.existsSync(path.join(params.larpDir, 'bin', 'larp.exe')) && !fs.existsSync(installFolder)) {
+      throw new Error('Install VODKA, LarpCity, LarpCity AMD, or Darner before installing Menyoo DX12.');
     }
 
     const { release, error } = await this.checkLatestRelease(params.repoSlug || 'joeplenty/menyoo-dx12');
@@ -204,7 +213,7 @@ export class MenyooManager {
       throw new Error(`Runner bin directory not found: ${binDir}`);
     }
 
-    const staging = path.join(params.larpDir, `_menyoo_stage_${Date.now()}`);
+    const staging = path.join(this.stageRoot(params.larpDir), `_menyoo_stage_${Date.now()}`);
     try {
       params.onLog(`Extracting ${path.basename(params.zipPath)} safely...`);
       safeExtractZip(params.zipPath, staging);
@@ -371,12 +380,12 @@ export class MenyooManager {
     appDataDir: string;
   }): ManagedMod {
     const binDir = this.getBinDir(params.larpDir);
-    if (!fs.existsSync(binDir)) throw new Error('Install LarpCity before importing mods.');
+    if (!fs.existsSync(binDir)) throw new Error('Install the active runtime before importing mods.');
 
     const mods = this.listManagedMods(params.appDataDir);
     const id = `mod_${Date.now()}`;
     const name = path.basename(params.zipPath, '.zip');
-    const modStaging = path.join(params.larpDir, `_mod_stage_${id}`);
+    const modStaging = path.join(this.stageRoot(params.larpDir), `_mod_stage_${id}`);
 
     try {
       const files = safeExtractZip(params.zipPath, modStaging);

@@ -45,6 +45,7 @@ import { DiagnosticsService } from './services/diagnostics';
 import {
   VodkaManager,
   checkVodkaPcSetup,
+  applyVodkaPictureSettings,
   defaultVodkaDir,
   importLarpCitySavesIntoVodka,
   inspectVodka,
@@ -109,12 +110,55 @@ async function getHardware(): Promise<HardwareInfo> {
   return cachedHardware;
 }
 
+function menyooTargetDirs(settings: LauncherSettings): string[] {
+  const dirs: string[] = [];
+  const addBin = (root: string) => {
+    if (!root) return;
+    const bin = path.join(root, 'bin');
+    if (fs.existsSync(bin)) dirs.push(bin);
+  };
+  addBin(settings.larpDir);
+  addBin(settings.larpAmdDir);
+  const vodka = defaultVodkaDir(settings);
+  if (vodka && fs.existsSync(path.join(vodka, 'vodka.exe'))) dirs.push(vodka);
+  const darnerDirs = [settings.darnerDir, settings.gameDir].filter(Boolean);
+  for (const dir of darnerDirs) {
+    if (fs.existsSync(path.join(dir, 'darner.exe'))) dirs.push(dir);
+  }
+  return [...new Set(dirs.map((dir) => path.resolve(dir)))];
+}
+
+function activeMenyooDir(settings: LauncherSettings): string {
+  if (settings.activeRuntime === 'vodka') return defaultVodkaDir(settings);
+  if (settings.activeRuntime === 'larp-amd') return path.join(settings.larpAmdDir || settings.larpDir || '', 'bin');
+  if (settings.activeRuntime === 'darner') {
+    if (settings.darnerDir && fs.existsSync(path.join(settings.darnerDir, 'darner.exe'))) return settings.darnerDir;
+    if (settings.gameDir && fs.existsSync(path.join(settings.gameDir, 'darner.exe'))) return settings.gameDir;
+    return settings.darnerDir || settings.gameDir || '';
+  }
+  return path.join(settings.larpDir || '', 'bin');
+}
+
+function menyooStatusFor(settings: LauncherSettings) {
+  const active = activeMenyooDir(settings);
+  if (active && fs.existsSync(active)) return menyooManager.getStatus(`direct:${active}`);
+  const fallback = menyooTargetDirs(settings).find((dir) => menyooManager.getStatus(`direct:${dir}`).installed);
+  if (fallback) return menyooManager.getStatus(`direct:${fallback}`);
+  return menyooManager.getStatus(`direct:${active || path.join(settings.larpDir || '', 'bin')}`);
+}
+
+function requireMenyooTargets(settings: LauncherSettings): string[] {
+  const dirs = menyooTargetDirs(settings);
+  if (!dirs.length) throw new Error('Install VODKA, LarpCity, LarpCity AMD, or Darner before installing Menyoo DX12.');
+  return dirs;
+}
+
 async function buildStateSnapshot(): Promise<LauncherStateSnapshot> {
   const settings = configManager.getSettings();
   const hardware = await getHardware();
   const gameValidation = validateGameDirectory(settings.gameDir);
   const runtimeCheck = validateLarpInstallation(settings.larpDir);
-  const menyoo = menyooManager.getStatus(settings.larpDir);
+  const menyoo = menyooStatusFor(settings);
 
   return {
     appVersion: app.getVersion(),
@@ -217,12 +261,15 @@ function registerIpcHandlers(): void {
     const updated = configManager.updateSettings(patch);
 
     // Sync LarpCity options.ini / game-dir.txt when relevant settings change
+    if (updated.larpDir && fs.existsSync(updated.larpDir) && (patch.frameRate || patch.streamBudget)) {
+      writeLarpOptionsIni(updated.larpDir, updated.frameRate, updated.streamBudget);
+    }
+    if (updated.larpAmdDir && fs.existsSync(updated.larpAmdDir) && (patch.frameRate || patch.streamBudget)) {
+      writeLarpOptionsIni(updated.larpAmdDir, updated.frameRate, updated.streamBudget);
+    }
     if (updated.larpDir && fs.existsSync(updated.larpDir)) {
-      if (patch.frameRate || patch.streamBudget) {
-        writeLarpOptionsIni(updated.larpDir, updated.frameRate, updated.streamBudget);
-      }
       if (
-        patch.resolution || patch.upscaler || patch.upscalerMode || patch.frameGeneration ||
+        patch.resolution || patch.vodkaResolution || patch.upscaler || patch.upscalerMode || patch.frameGeneration ||
         patch.frameGenerator || patch.reflex || patch.hdr || patch.textureDetail ||
         patch.vodkaDisplayMode || patch.vodkaRayReconstruction || patch.vodkaMotionBlur ||
         patch.vodkaDepthOfField || patch.vodkaVignette || patch.vodkaAimVignette ||
@@ -281,6 +328,49 @@ function registerIpcHandlers(): void {
         const ini = readLarpOptionsIni(updated.larpDir);
         configManager.updateSettings({ frameRate: ini.frameRate, streamBudget: ini.streamBudget });
         setupSaveWatcher(updated.larpDir, updated.customSaveDir);
+      }
+    }
+
+    const pictureChanged = Boolean(
+      patch.resolution || patch.vodkaResolution || patch.upscaler || patch.upscalerMode || patch.frameGeneration ||
+      patch.frameGenerator || patch.reflex || patch.hdr || patch.textureDetail || patch.frameRate || patch.vodkaFrameRate ||
+      patch.vodkaDisplayMode || patch.vodkaRayReconstruction || patch.vodkaMotionBlur ||
+      patch.vodkaDepthOfField || patch.vodkaVignette || patch.vodkaAimVignette ||
+      patch.vodkaDarkEdges || patch.vodkaHeatHaze || patch.vodkaFirstPersonFov ||
+      patch.vodkaFrameWarp || patch.vodkaPanelScale || patch.vodkaUpscalerSharpening
+    );
+    if (pictureChanged && updated.larpAmdDir && fs.existsSync(updated.larpAmdDir) && !(updated.larpDir && fs.existsSync(updated.larpDir))) {
+      updateLarpPictureSettings(updated.larpAmdDir, {
+        resolution: updated.resolution,
+        upscaler: updated.upscaler,
+        upscaler_mode: updated.upscalerMode,
+        frame_generation: updated.frameGeneration,
+        frame_generator: updated.frameGenerator,
+        reflex: updated.reflex,
+        hdr: updated.hdr,
+        texture_detail: updated.textureDetail,
+        display_mode: updated.vodkaDisplayMode,
+        ray_reconstruction: updated.vodkaRayReconstruction,
+        motion_blur: updated.vodkaMotionBlur,
+        depth_of_field: updated.vodkaDepthOfField,
+        vignette: updated.vodkaVignette,
+        aim_vignette: updated.vodkaAimVignette,
+        dark_edges: updated.vodkaDarkEdges,
+        heat_haze: updated.vodkaHeatHaze,
+        first_person_fov: updated.vodkaFirstPersonFov,
+        frame_warp: updated.vodkaFrameWarp,
+        panel_scale: updated.vodkaPanelScale,
+        upscaler_sharpening: updated.vodkaUpscalerSharpening
+      });
+    }
+    if (pictureChanged) {
+      const vodkaDir = defaultVodkaDir(updated);
+      if (vodkaDir && fs.existsSync(path.join(vodkaDir, 'vodka.exe'))) {
+        try {
+          applyVodkaPictureSettings(updated, vodkaDir);
+        } catch {
+          // VODKA data folder may not exist until the runtime has been started once.
+        }
       }
     }
 
@@ -1255,37 +1345,45 @@ function registerIpcHandlers(): void {
     const s = configManager.getSettings();
     const res = await menyooManager.checkLatestRelease(s.menyooRepoSlug);
     notifyStateChanged();
-    return { status: menyooManager.getStatus(s.larpDir), error: res.error };
+    return { status: menyooStatusFor(s), error: res.error };
   });
 
   ipcMain.handle('mods:menyoo-install', async () => {
     const s = configManager.getSettings();
-    const status = await menyooManager.installFromGitHub({
-      larpDir: s.larpDir,
-      downloadCacheDir: s.downloadCacheDir,
-      downloadManager,
-      repoSlug: s.menyooRepoSlug,
-      onLog: (msg) => diagnostics.log('mod', msg)
-    });
+    const dirs = requireMenyooTargets(s);
+    let status = menyooStatusFor(s);
+    for (const dir of dirs) {
+      status = await menyooManager.installFromGitHub({
+        larpDir: `direct:${dir}`,
+        downloadCacheDir: s.downloadCacheDir,
+        downloadManager,
+        repoSlug: s.menyooRepoSlug,
+        onLog: (msg) => diagnostics.log('mod', msg)
+      });
+    }
     notifyStateChanged();
-    return status;
+    return menyooStatusFor(s) || status;
   });
 
   ipcMain.handle('mods:menyoo-install-local', (_e, zipPath: string) => {
     const s = configManager.getSettings();
-    const status = menyooManager.installFromLocalZip({
-      zipPath,
-      version: path.basename(zipPath, '.zip'),
-      larpDir: s.larpDir,
-      onLog: (msg) => diagnostics.log('mod', msg)
-    });
+    const dirs = requireMenyooTargets(s);
+    for (const dir of dirs) {
+      menyooManager.installFromLocalZip({
+        zipPath,
+        version: path.basename(zipPath, '.zip'),
+        larpDir: `direct:${dir}`,
+        onLog: (msg) => diagnostics.log('mod', msg)
+      });
+    }
     notifyStateChanged();
-    return status;
+    return menyooStatusFor(s);
   });
 
   ipcMain.handle('mods:menyoo-toggle', (_e, enabled: boolean) => {
     const s = configManager.getSettings();
-    const status = menyooManager.setEnabled(s.larpDir, enabled);
+    for (const dir of menyooTargetDirs(s)) menyooManager.setEnabled(`direct:${dir}`, enabled);
+    const status = menyooStatusFor(s);
     diagnostics.log('mod', `Menyoo DX12 ${enabled ? 'enabled' : 'disabled'}.`);
     notifyStateChanged();
     return status;
@@ -1293,14 +1391,15 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('mods:menyoo-open-key', (_e, key: string) => {
     const s = configManager.getSettings();
-    menyooManager.setOpenKey(s.larpDir, key);
+    for (const dir of menyooTargetDirs(s)) menyooManager.setOpenKey(`direct:${dir}`, key);
     diagnostics.log('mod', `Updated Menyoo open hotkey to ${key}.`);
     notifyStateChanged();
   });
 
   ipcMain.handle('mods:menyoo-uninstall', () => {
     const s = configManager.getSettings();
-    const status = menyooManager.uninstall(s.larpDir);
+    for (const dir of menyooTargetDirs(s)) menyooManager.uninstall(`direct:${dir}`);
+    const status = menyooStatusFor(s);
     diagnostics.log('mod', 'Uninstalled Menyoo DX12 cleanly.');
     notifyStateChanged();
     return status;
@@ -1308,7 +1407,8 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('mods:relay-start', (_e, bindAddr?: string) => {
     const s = configManager.getSettings();
-    const ok = menyooManager.startRelay(s.larpDir, bindAddr, (line) => diagnostics.log('mod', line));
+    const dir = activeMenyooDir(s);
+    const ok = menyooManager.startRelay(`direct:${dir}`, bindAddr, (line) => diagnostics.log('mod', line));
     diagnostics.log('mod', `Started Menyoo Co-Op relay on ${bindAddr || '0.0.0.0:27019'}.`);
     notifyStateChanged();
     return ok;
@@ -1323,9 +1423,12 @@ function registerIpcHandlers(): void {
   ipcMain.handle('mods:list-managed', () => menyooManager.listManagedMods(configManager.getAppDir()));
   ipcMain.handle('mods:import-local', (_e, zipPath: string) => {
     const s = configManager.getSettings();
+    const targets = requireMenyooTargets(s);
+    const importDir = s.activeRuntime === 'vodka' ? path.join(defaultVodkaDir(s), 'mods') : activeMenyooDir(s);
+    if (s.activeRuntime === 'vodka') fs.mkdirSync(importDir, { recursive: true });
     const mod = menyooManager.importLocalModZip({
       zipPath,
-      larpDir: s.larpDir,
+      larpDir: `direct:${importDir || targets[0]}`,
       appDataDir: configManager.getAppDir()
     });
     diagnostics.log('mod', `Imported local mod: ${mod.name} (${mod.files.length} files).`);
@@ -1334,7 +1437,8 @@ function registerIpcHandlers(): void {
   });
   ipcMain.handle('mods:remove-managed', (_e, modId: string) => {
     const s = configManager.getSettings();
-    const list = menyooManager.removeManagedMod(modId, s.larpDir, configManager.getAppDir());
+    const removeDir = s.activeRuntime === 'vodka' ? path.join(defaultVodkaDir(s), 'mods') : activeMenyooDir(s);
+    const list = menyooManager.removeManagedMod(modId, `direct:${removeDir}`, configManager.getAppDir());
     diagnostics.log('mod', `Removed managed mod ${modId}.`);
     notifyStateChanged();
     return list;

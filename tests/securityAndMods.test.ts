@@ -82,6 +82,30 @@ describe('Security, Archive Extraction, Menyoo & Diagnostics', () => {
     expect(fs.readFileSync(path.join(binDir, 'dxgi.dll'), 'utf8')).toBe('ORIGINAL_OPTISCALER_DLL');
   });
 
+  it('installs Menyoo directly into a runtime folder used by VODKA and Darner', () => {
+    const vodkaDir = path.join(tmpRoot, 'vodka');
+    fs.mkdirSync(vodkaDir, { recursive: true });
+    fs.writeFileSync(path.join(vodkaDir, 'vodka.exe'), 'MZ');
+
+    const menyooZip = path.join(tmpRoot, 'MenyooVodka.zip');
+    const z = new AdmZip();
+    z.addFile('Menyoo-DX12/dxgi.dll', Buffer.from('MENYOO_DLL'));
+    z.addFile('Menyoo-DX12/menyooStuff/menyooConfig.ini', Buffer.from('[settings]\nopen_key = F7\n'));
+    z.writeZip(menyooZip);
+
+    const mgr = new MenyooManager();
+    const status = mgr.installFromLocalZip({
+      zipPath: menyooZip,
+      version: 'v3.4.4',
+      larpDir: `direct:${vodkaDir}`,
+      onLog: () => {}
+    });
+
+    expect(status.installed).toBe(true);
+    expect(fs.existsSync(path.join(vodkaDir, 'dxgi.dll'))).toBe(true);
+    expect(fs.existsSync(path.join(vodkaDir, 'menyooStuff', 'menyooConfig.ini'))).toBe(true);
+  });
+
   it('redacts Windows username from diagnostics and detects DX12 Device Lost crashes', () => {
     const diag = new DiagnosticsService(tmpRoot);
     const home = os.homedir();

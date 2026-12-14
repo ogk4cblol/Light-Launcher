@@ -80,7 +80,7 @@ export const ModsView: React.FC<ModsViewProps> = ({ state, onToast, onRefresh })
         <div>
           <h1 className="page-title">Mods & Menyoo DX12</h1>
           <p className="page-subtitle">
-            Automated Menyoo DX12 installation, conflict-safe DLL chaining, P2P Co-Op relay, and local mod management.
+            Installs Menyoo DX12 into every installed runtime: VODKA, LarpCity, LarpCity AMD, and Darner.
           </p>
         </div>
         <button

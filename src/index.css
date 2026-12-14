@@ -718,10 +718,10 @@ body,
 .meta-path {
   font-size: 11.5px;
   color: var(--text-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 380px;
+  white-space: normal;
+  overflow: visible;
+  word-break: break-all;
+  max-width: 100%;
 }
 
 .status-strip {
@@ -788,7 +788,7 @@ body,
   display: flex;
   flex-direction: column;
   gap: 16px;
-  padding-bottom: 16px;
+  padding-bottom: 48px;
 }
 
 .page-header {
@@ -1759,6 +1759,7 @@ body,
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  max-width: 100%;
 }
 
 .se-select-placeholder,
@@ -1875,18 +1876,18 @@ body,
   font-size: 13px;
   font-weight: 600;
   color: #f3f4f8;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow: visible;
+  line-height: 1.3;
 }
 
 .se-select-opt-desc,
 .se-select-item-desc {
   font-size: 11.5px;
   color: var(--se-text-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow: visible;
+  line-height: 1.3;
 }
 
 .se-select-opt-right,
@@ -3331,9 +3332,9 @@ body,
 .se-prop-name {
   font-size: 13px;
   font-weight: 700;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow: visible;
+  line-height: 1.3;
 }
 
 .se-catalog-sub,

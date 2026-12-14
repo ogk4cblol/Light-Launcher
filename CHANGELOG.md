@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.3] - 2026-12-14
+
+### Fixed
+- Menyoo DX12 installs into VODKA, LarpCity, LarpCity AMD, and Darner instead of requiring LarpCity.
+- Dropdown menus stay inside the window, and long labels wrap instead of being cut off.
+- Graphics settings now include HDR, frame generator, panel scale, and upscaler sharpening, plus the remaining VODKA controls.
+
 ## [1.6.2] - 2026-12-14
 
 ### Added
