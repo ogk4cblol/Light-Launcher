@@ -1,7 +1,7 @@
 export type ConsolePreset = 'series-x' | 'series-s';
 export type GpuVendor = 'nvidia' | 'amd' | 'intel' | 'unknown';
 export type ReleaseChannel = 'stable' | 'experimental';
-export type NavTab = 'play' | 'mods' | 'saves' | 'save-garage' | 'settings' | 'log' | 'crash';
+export type NavTab = 'play' | 'servers' | 'mods' | 'saves' | 'save-garage' | 'settings' | 'log' | 'crash';
 export type RuntimeId = 'larpcity' | 'larp-amd' | 'darner' | 'vodka';
 
 export interface RuntimeReleaseOption {
@@ -480,6 +480,24 @@ export interface LauncherUpdateState {
   download: LauncherDownloadProgress | null;
   downloadedInstallerPath: string | null;
   error: string | null;
+}
+
+export interface PublicServer {
+  id: string;
+  name: string;
+  description: string;
+  tags: string[];
+  players: number;
+  maxPlayers: number;
+  whitelisted: boolean;
+}
+
+export interface PublicServersResult {
+  /** null when there is no list; `error` says why. */
+  servers: PublicServer[] | null;
+  error: 'offline' | 'answer' | null;
+  /** Whether AmericasM is installed on this PC. */
+  installed: boolean;
 }
 
 export interface LauncherStateSnapshot {

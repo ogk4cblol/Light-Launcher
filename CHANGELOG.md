@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- Servers page with the public servers of AmericasM, a separate multiplayer program. Join opens the AmericasM installed on the PC; Light Launcher does not bundle or download it.
+
 ## [1.6.6] - 2026-12-14
 
 ### Fixed

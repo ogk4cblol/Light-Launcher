@@ -365,6 +365,7 @@ body,
   font-weight: 600;
   letter-spacing: 0.12em;
   text-transform: uppercase;
+  white-space: nowrap;
   padding: 9px 3px;
   cursor: pointer;
   transition: color 160ms ease;
@@ -1107,11 +1108,18 @@ body,
   100% { background-position: -200% 0; }
 }
 
+/* Keep all eight tabs on one line in narrower windows */
+@media (max-width: 1130px) {
+  .top-nav {
+    gap: 14px;
+  }
+  .nav-tab {
+    letter-spacing: 0.06em;
+  }
+}
+
 /* Responsive adjustments for smaller windows (900x600 / 1024x768) */
 @media (max-width: 980px) {
-  .top-nav {
-    gap: 16px;
-  }
   .view-container {
     padding: 12px 22px 22px;
   }

@@ -16,6 +16,7 @@ import { Sidebar } from './components/Sidebar';
 import { TopBar } from './components/TopBar';
 import { HomeView } from './components/HomeView';
 import { RuntimeInspection, RuntimeManagerPanel } from './components/RuntimeManagerPanel';
+import { ServersView } from './components/ServersView';
 import { ModsView } from './components/ModsView';
 import { SavesView } from './components/SavesView';
 import { SaveEditorWorkspace } from './components/save-editor/SaveEditorWorkspace';
@@ -650,6 +651,12 @@ export default function App() {
                     onOpenVersionsModal={() => setShowVersionsModal(true)}
                     onOpenSetupWizard={() => setShowOnboarding(true)}
                   />
+                </motion.div>
+              )}
+
+              {activeTab === 'servers' && (
+                <motion.div key="servers" variants={PAGE_VARIANTS} initial="initial" animate="animate" exit="exit">
+                  <ServersView state={state} onNotify={pushToast} />
                 </motion.div>
               )}
 
