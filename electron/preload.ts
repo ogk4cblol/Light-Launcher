@@ -2,7 +2,8 @@ import { contextBridge, ipcRenderer } from 'electron';
 import {
   DownloadTask,
   LauncherSettings,
-  LogEntry
+  LogEntry,
+  PublicServersResult
 } from './services/types';
 
 const api = {
@@ -26,6 +27,10 @@ const api = {
   openPath: (target: string) => ipcRenderer.invoke('shell:open-path', target),
   openExternal: (url: string) => ipcRenderer.invoke('shell:open-external', url),
   readImageDataUrl: (filePath: string) => ipcRenderer.invoke('fs:read-image-data-url', filePath),
+
+  // Public multiplayer servers (AmericasM)
+  listServers: (refresh?: boolean): Promise<PublicServersResult> => ipcRenderer.invoke('servers:list', refresh),
+  joinServer: (id: string): Promise<void> => ipcRenderer.invoke('servers:join', id),
 
   // Game & Runtime
   launchGame: (withoutMods?: boolean) => ipcRenderer.invoke('game:launch', withoutMods),

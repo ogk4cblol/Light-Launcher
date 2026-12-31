@@ -42,6 +42,7 @@ import {
 } from './services/saveDiscovery';
 import { LauncherUpdater } from './services/launcherUpdater';
 import { DiagnosticsService } from './services/diagnostics';
+import { buildJoinLink, isAmericasMInstalled, PublicServerList } from './services/publicServers';
 import {
   VodkaManager,
   checkVodkaPcSetup,
@@ -53,7 +54,7 @@ import {
   toggleVodkaMod,
   validateVodkaInstallation
 } from './services/vodkaManager';
-import { HardwareInfo, LauncherSettings, LauncherStateSnapshot } from './services/types';
+import { HardwareInfo, LauncherSettings, LauncherStateSnapshot, PublicServersResult } from './services/types';
 
 let mainWindow: BrowserWindow | null = null;
 let configManager: ConfigManager;
@@ -447,6 +448,28 @@ function registerIpcHandlers(): void {
       throw new Error('Only HTTP/HTTPS URLs can be opened externally.');
     }
     await shell.openExternal(url);
+  });
+
+  // Public multiplayer servers (AmericasM, a separate program)
+  const publicServers = new PublicServerList(app.getVersion());
+  const americasMInstalled = () => isAmericasMInstalled((url) => app.getApplicationInfoForProtocol(url));
+
+  ipcMain.handle('servers:list', async (_e, refresh?: boolean): Promise<PublicServersResult> => {
+    const [list, installed] = await Promise.all([publicServers.get(refresh === true), americasMInstalled()]);
+    return { ...list, installed };
+  });
+
+  ipcMain.handle('servers:join', async (_e, id: unknown) => {
+    const link = buildJoinLink(id);
+    if (!link) throw new Error('This server cannot be opened: its address is not valid.');
+    if (
+      larpManager.isGameRunning() || larpManager.isLaunching() || darnerManager.isRunning() ||
+      vodkaManager.isRunning() || vodkaManager.isLaunching()
+    ) {
+      throw new Error('Close the running game before joining a server.');
+    }
+    if (!(await americasMInstalled())) throw new Error('AmericasM is not installed on this PC.');
+    await shell.openExternal(link);
   });
 
   ipcMain.handle('fs:read-image-data-url', async (_e, filePath: string) => {

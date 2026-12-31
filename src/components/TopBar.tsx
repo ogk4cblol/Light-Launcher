@@ -15,6 +15,7 @@ interface TopBarProps {
 
 const TABS: { id: NavTab; label: string }[] = [
   { id: 'play', label: 'PLAY' },
+  { id: 'servers', label: 'SERVERS' },
   { id: 'mods', label: 'MODS' },
   { id: 'saves', label: 'SAVES' },
   { id: 'save-garage', label: 'SAVE EDITOR' },
